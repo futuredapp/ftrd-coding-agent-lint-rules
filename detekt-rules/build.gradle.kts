@@ -2,6 +2,8 @@ plugins {
     id("futured.kotlin-library")
 }
 
+description = "Futured custom detekt rules."
+
 dependencies {
     compileOnly(libs.detekt.api)
 

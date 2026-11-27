@@ -4,8 +4,10 @@ Projects resolve it and pass it to detekt before their own config file.
  */
 plugins {
     base
-    `maven-publish`
+    id("futured.publishing")
 }
+
+description = "Futured team detekt configuration file."
 
 publishing {
     publications {

@@ -1,0 +1,58 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+# One release at a time; a second tag waits instead of cancelling the first.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    # macOS runs both the Gradle tools and SwiftLint.
+    runs-on: macos-15
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      packages: write
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - name: Check the tag is vX.Y.Z
+        run: |
+          if [[ ! "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "::error::Tag '$TAG' is not a strict semantic version like v1.2.3"
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Install SwiftLint
+        run: command -v swiftlint || brew install swiftlint
+      - name: Build rules and prove every rule fires in sample/
+        run: scripts/verify.sh
+      - name: Publish to GitHub Packages
+        env:
+          ORG_GRADLE_PROJECT_GitHubPackagesUsername: ${{ github.actor }}
+          ORG_GRADLE_PROJECT_GitHubPackagesPassword: ${{ secrets.GITHUB_TOKEN }}
+        run: ./gradlew --console=plain publishAllPublicationsToGitHubPackagesRepository -Pversion="${TAG#v}"
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # GitHub renames assets that start with a dot, so upload them without one.
+          ASSETS="$RUNNER_TEMP/release-assets"
+          mkdir -p "$ASSETS"
+          cp config/.editorconfig "$ASSETS/futured.editorconfig"
+          cp config/swiftlint/.swiftlint-futured.yml "$ASSETS/swiftlint-futured.yml"
+          gh release create "$TAG" --generate-notes --verify-tag \
+            "$ASSETS/futured.editorconfig" \
+            "$ASSETS/swiftlint-futured.yml"

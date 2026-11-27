@@ -54,10 +54,54 @@ Only the thresholds changed, plus the fixed `Previe` typo in the detekt config.
 
 ## Use it in a project
 
-The artifacts are only in Maven Local for now (`./gradlew publishToMavenLocal`).
-`sample/` is a full working example of every step below.
+The artifacts live in the private GitHub Packages repository `https://maven.pkg.github.com/futuredapp/ftrd-coding-agent-lint-rules`.
+Pick a version from the [releases](https://github.com/futuredapp/ftrd-coding-agent-lint-rules/releases); the examples use `0.1.0`.
+`sample/` shows steps 3 to 5; it reads the rules from Maven Local, which `scripts/verify.sh` fills.
 
-### 1. Sync the config files
+### 1. Get access
+
+On a laptop:
+
+1. Create a GitHub personal access token (classic) with the `read:packages` scope.
+2. Authorize the token for SSO in the `futuredapp` organization.
+3. Add your login and the token to `~/.gradle/gradle.properties`:
+
+```properties
+gpr.user=<github login>
+gpr.key=<token>
+```
+
+In GitHub Actions of another repository:
+
+1. A repository admin opens each of the four packages, goes to Package settings > Manage Actions access and adds the consuming repository.
+   This is a one-time step per package and works only in the GitHub UI.
+2. The workflow sets `permissions: packages: read`.
+3. The Gradle step passes the token, which Actions does not export on its own: `env: GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}`.
+   The repository block below reads it, and `GITHUB_ACTOR`, from the environment.
+
+### 2. Add the repository
+
+In `settings.gradle.kts`:
+
+```kotlin
+dependencyResolutionManagement {
+    repositories {
+        maven("https://maven.pkg.github.com/futuredapp/ftrd-coding-agent-lint-rules") {
+            name = "futuredLint"
+            credentials {
+                username = providers.gradleProperty("gpr.user")
+                    .orElse(providers.environmentVariable("GITHUB_ACTOR")).orNull
+                password = providers.gradleProperty("gpr.key")
+                    .orElse(providers.environmentVariable("GITHUB_TOKEN")).orNull
+            }
+            content { includeGroup("app.futured.lint") }
+        }
+        mavenCentral()
+    }
+}
+```
+
+### 3. Sync the config files
 
 ```sh
 <path-to-this-repo>/scripts/install.sh <project-dir> [ios-dir]
@@ -70,8 +114,10 @@ The artifacts are only in Maven Local for now (`./gradlew publishToMavenLocal`).
   `strict: true` must stay in the project file, because SwiftLint ignores it in a parent config.
 
 Run the script again to update; it replaces only the managed parts.
+For a pinned version, take `futured.editorconfig` and `swiftlint-futured.yml` from that GitHub Release instead.
+GitHub strips the leading dot from release files, so save them as `.editorconfig` (inside the marker block) and `<ios-dir>/.swiftlint-futured.yml`.
 
-### 2. ktlint and detekt
+### 4. ktlint and detekt
 
 ```kotlin
 plugins {
@@ -82,9 +128,9 @@ plugins {
 val futuredDetektConfig by configurations.creating { isCanBeConsumed = false }
 
 dependencies {
-    ktlintRuleset("app.futured.lint:ktlint-rules:0.1.0-SNAPSHOT")
-    detektPlugins("app.futured.lint:detekt-rules:0.1.0-SNAPSHOT")
-    futuredDetektConfig("app.futured.lint:detekt-config:0.1.0-SNAPSHOT@yml")
+    ktlintRuleset("app.futured.lint:ktlint-rules:0.1.0")
+    detektPlugins("app.futured.lint:detekt-rules:0.1.0")
+    futuredDetektConfig("app.futured.lint:detekt-config:0.1.0@yml")
 }
 
 ktlint {
@@ -99,9 +145,9 @@ detekt {
 }
 ```
 
-### 3. Konsist
+### 5. Konsist
 
-Add a JVM test module, depend on `app.futured.lint:konsist-rules` and extend the base class:
+Add a JVM test module, depend on `app.futured.lint:konsist-rules:0.1.0` and extend the base class:
 
 ```kotlin
 class ArchitectureTest : FuturedArchitectureTests()
@@ -120,8 +166,19 @@ See `sample/konsistTest/build.gradle.kts` for the test task setup.
 
 All eight switches in this table were tried by hand in `sample/`; `scripts/verify.sh` does not cover them yet.
 
+## Release
+
+1. Merge to `main` through a pull request; the `verify` check must pass.
+2. Push a tag `vX.Y.Z` with a strict semantic version, for example `v0.2.0`.
+   Only repository admins can create, move or delete `v*` tags.
+3. `.github/workflows/release.yml` runs `scripts/verify.sh` and publishes version `X.Y.Z`.
+4. It then creates a GitHub Release with generated notes and attaches `futured.editorconfig` and `swiftlint-futured.yml`.
+
+GitHub Packages never lets you overwrite a published version.
+To fix a release, push a new patch tag.
+Local builds use `0.1.0-SNAPSHOT` from `gradle.properties`.
+
 ## Not done yet
 
-- Publishing to a shared Maven repository.
 - The Gradle plugin and sync tasks from the full design, which replace the manual Gradle setup and `install.sh`.
 - Real rules. The test rule shows where each kind of rule goes.

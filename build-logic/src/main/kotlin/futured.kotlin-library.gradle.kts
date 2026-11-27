@@ -9,7 +9,7 @@ so the rules compile against Kotlin 2.0 to stay loadable there.
 plugins {
     id("org.jetbrains.kotlin.jvm")
     `java-library`
-    `maven-publish`
+    id("futured.publishing")
     id("futured.lint")
 }
 
