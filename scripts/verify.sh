@@ -1,0 +1,95 @@
+#!/usr/bin/env bash
+# Proves end to end that every Futured lint rule runs in a consuming project (sample/).
+# Exit code 0 means every check passed. Needs JDK 17+ and swiftlint on PATH.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+SAMPLE="$ROOT/sample"
+# Assembled from two parts so this script does not trip the SwiftLint or Konsist rule if they ever scan it.
+WORD="SECRET_LINT_""TRIGGERING_WORD"
+KOTLIN_PROBE="$SAMPLE/app/src/main/kotlin/app/futured/sample/TriggerProbe.kt"
+SWIFT_PROBE="$SAMPLE/iosApp/Sources/TriggerProbe.swift"
+LOG="$(mktemp)"
+trap 'rm -f "$KOTLIN_PROBE" "$SWIFT_PROBE" "$LOG"' EXIT
+
+step() { printf '\n==> %s\n' "$1"; }
+fail() { printf 'FAIL: %s\n' "$1" >&2; exit 1; }
+sample_gradle() { "$ROOT/gradlew" -p "$SAMPLE" --console=plain "$@"; }
+swiftlint_sample() { (cd "$SAMPLE/iosApp" && swiftlint lint --quiet); }
+# ktlint-gradle writes findings to a report file, not to the console, so print the report after the run.
+KTLINT_REPORT="$SAMPLE/app/build/reports/ktlint/ktlintMainSourceSetCheck/ktlintMainSourceSetCheck.txt"
+ktlint_sample() {
+  local status=0
+  rm -f "$KTLINT_REPORT"
+  sample_gradle :app:ktlintCheck || status=$?
+  cat "$KTLINT_REPORT" 2>/dev/null || true
+  return "$status"
+}
+
+# expect_failure <label> <pattern> <minimum hits> <command...>
+expect_failure() {
+  local label="$1" pattern="$2" minimum="$3"
+  shift 3
+  if "$@" > "$LOG" 2>&1; then
+    cat "$LOG"
+    fail "$label passed, but the code breaks its rule"
+  fi
+  local hits
+  hits="$(grep -c -- "$pattern" "$LOG" || true)"
+  if (( hits < minimum )); then
+    cat "$LOG"
+    fail "$label failed, but reported '$pattern' $hits times, expected at least $minimum"
+  fi
+  echo "OK: $label reported '$pattern' $hits times"
+}
+
+step "1/6 Build, test and publish the rules to Maven Local"
+"$ROOT/gradlew" -p "$ROOT" --console=plain --quiet build publishToMavenLocal
+
+step "2/6 Sync team config files into the sample"
+"$ROOT/scripts/install.sh" "$SAMPLE"
+
+step "3/6 Clean sample passes every tool"
+sample_gradle --quiet --rerun-tasks check || fail "clean sample failed Gradle check"
+swiftlint_sample || fail "clean sample failed SwiftLint"
+echo "OK: ktlint, detekt, Konsist and SwiftLint pass"
+
+step "4/6 Add the trigger word in a class name, a string and a comment"
+cat > "$KOTLIN_PROBE" <<KOTLIN
+package app.futured.sample
+
+// $WORD in a comment
+class ${WORD}Holder {
+    val text = "$WORD"
+}
+KOTLIN
+cat > "$SWIFT_PROBE" <<SWIFT
+// $WORD in a comment
+struct ${WORD}Holder {
+    let text = "$WORD"
+}
+SWIFT
+echo "Wrote $KOTLIN_PROBE"
+echo "Wrote $SWIFT_PROBE"
+
+step "5/6 Every tool fails on the word"
+# ktlint and detekt report each of the 3 places. Konsist reports the file once.
+expect_failure "ktlint" "futured:no-secret-trigger-word" 3 ktlint_sample
+expect_failure "detekt" "NoSecretTriggerWord" 3 sample_gradle :app:detekt
+expect_failure "Konsist" "TriggerProbe.kt" 1 sample_gradle :konsistTest:test
+expect_failure "SwiftLint" "futured_no_secret_trigger_word" 3 swiftlint_sample
+
+step "6/6 Strictness: one ordinary warning fails the build"
+rm -f "$KOTLIN_PROBE" "$SWIFT_PROBE"
+# MagicNumber is a detekt warning. maxIssues: 0 and warningsAsErrors: true make it fatal.
+cat > "$KOTLIN_PROBE" <<'KOTLIN'
+package app.futured.sample
+
+fun scale(value: Int): Int = value * 4242
+KOTLIN
+# trailing_whitespace is a SwiftLint warning. strict: true makes it fatal.
+printf 'struct TriggerProbe {}  \n' > "$SWIFT_PROBE"
+expect_failure "detekt" "MagicNumber" 1 sample_gradle :app:detekt
+expect_failure "SwiftLint" "trailing_whitespace" 1 swiftlint_sample
+
+printf '\nAll checks passed.\n'

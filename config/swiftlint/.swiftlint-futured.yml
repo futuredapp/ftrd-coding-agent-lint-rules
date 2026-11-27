@@ -1,0 +1,113 @@
+# Futured team SwiftLint configuration.
+# Based on futuredapp/ftrd-coding-agent-kmp-template iosApp/.swiftlint.yml, made strict:
+# - force_cast and force_try are errors again (the template lowered them to warnings).
+# - The project's .swiftlint.yml sets `strict: true`, which turns every warning into an error.
+#   It lives there because SwiftLint ignores `strict` in a parent config.
+# scripts/install.sh copies this file to <ios dir>/.swiftlint-futured.yml.
+# The project's .swiftlint.yml loads it with `parent_config: .swiftlint-futured.yml` and overrides below that line.
+
+disabled_rules:
+  - line_length
+opt_in_rules:
+  - array_init
+  - attributes
+  - closure_body_length
+  - closure_end_indentation
+  - closure_spacing
+  - collection_alignment
+  - conditional_returns_on_newline
+  - contains_over_filter_count
+  - contains_over_filter_is_empty
+  - contains_over_first_not_nil
+  - contains_over_range_nil_comparison
+  - convenience_type
+  - discouraged_object_literal
+  - discouraged_optional_boolean
+  - discouraged_optional_collection
+  - empty_collection_literal
+  - empty_count
+  - empty_string
+  - empty_xctest_method
+  - enum_case_associated_values_count
+  - explicit_init
+  - fallthrough
+  - fatal_error_message
+  - file_name
+  - file_name_no_space
+  - first_where
+  - flatmap_over_map_reduce
+  - force_unwrapping
+  - function_default_parameter_at_end
+  - identical_operands
+  - implicit_return
+  - implicitly_unwrapped_optional
+  - joined_default_parameter
+  - last_where
+  - legacy_multiple
+  - legacy_random
+  - let_var_whitespace
+  - literal_expression_end_indentation
+  - lower_acl_than_parent
+  - modifier_order
+  - multiline_arguments
+  - multiline_function_chains
+  - multiline_literal_brackets
+  - multiline_parameters
+  - multiline_parameters_brackets
+  - nimble_operator
+  - no_extension_access_modifier
+  - number_separator
+  - object_literal
+  - operator_usage_whitespace
+  - optional_enum_case_matching
+  - overridden_super_call
+  - override_in_extension
+  - pattern_matching_keywords
+  - prefer_self_type_over_type_of_self
+  - private_action
+  - private_outlet
+  - prohibited_super_call
+  - reduce_into
+  - redundant_nil_coalescing
+  - required_enum_case
+  - single_test_class
+  - sorted_first_last
+  - sorted_imports
+  - static_operator
+  - strict_fileprivate
+  - switch_case_on_newline
+  - toggle_bool
+  - trailing_closure
+  - unneeded_parentheses_in_closure_argument
+  - untyped_error_in_catch
+  - vertical_parameter_alignment_on_call
+  - vertical_whitespace_closing_braces
+  - yoda_condition
+analyzer_rules:
+  - unused_declaration
+  - unused_import
+
+# Rule configurations
+identifier_name:
+  excluded:
+    - id
+    - x
+    - y
+    - z
+
+cyclomatic_complexity:
+  warning: 10
+type_name:
+  max_length: 50
+function_parameter_count: 5
+large_tuple:
+  warning: 3
+  error: 4
+
+custom_rules:
+  # Test rule: proves the Futured rules run. Put the word anywhere in Swift code to see it fail.
+  futured_no_secret_trigger_word:
+    name: "No secret trigger word"
+    regex: "SECRET_LINT_TRIGGERING_WORD"
+    message: "Remove SECRET_LINT_TRIGGERING_WORD. It only exists to prove the Futured lint rules run."
+    severity: error

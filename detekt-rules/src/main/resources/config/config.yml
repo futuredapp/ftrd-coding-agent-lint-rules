@@ -1,0 +1,4 @@
+futured:
+  active: true
+  NoSecretTriggerWord:
+    active: true
