@@ -27,7 +27,7 @@ The artifacts are on Maven Central under the group `app.futured.lint`.
 ## Use it in a project
 
 Requirements: JDK 17, Gradle 8.14 or newer, Kotlin 2.2 or newer.
-The examples use version `0.2.0`; pick the latest from the [releases](https://github.com/futuredapp/ftrd-coding-agent-lint-rules/releases).
+The examples use version `0.1.0`; pick the latest from the [releases](https://github.com/futuredapp/ftrd-coding-agent-lint-rules/releases).
 `sample/` shows the whole setup; it reads the rules from Maven Local, which `scripts/verify.sh` fills.
 
 ### 1. Repository
@@ -65,9 +65,9 @@ plugins {
 val futuredDetektConfig by configurations.creating { isCanBeConsumed = false }
 
 dependencies {
-    ktlintRuleset("app.futured.lint:ktlint-rules:0.2.0")
-    detektPlugins("app.futured.lint:detekt-rules:0.2.0")
-    futuredDetektConfig("app.futured.lint:detekt-config:0.2.0@yml")
+    ktlintRuleset("app.futured.lint:ktlint-rules:0.1.0")
+    detektPlugins("app.futured.lint:detekt-rules:0.1.0")
+    futuredDetektConfig("app.futured.lint:detekt-config:0.1.0@yml")
 }
 
 ktlint {
@@ -84,7 +84,7 @@ detekt {
 
 ### 4. Konsist
 
-Add a JVM test module, depend on `app.futured.lint:konsist-rules:0.2.0` and extend the base class:
+Add a JVM test module, depend on `app.futured.lint:konsist-rules:0.1.0` and extend the base class:
 
 ```kotlin
 class ArchitectureTest : FuturedArchitectureTests()
@@ -138,7 +138,7 @@ To try it by hand, put the word anywhere in `sample/` and run `./gradlew -p samp
 The workflow needs these repository secrets: `MAVEN_CENTRAL_REPOSITORY_USERNAME`, `MAVEN_CENTRAL_REPOSITORY_PASSWORD`, `GPG_SIGNING_PRIVATE_KEY` and `GPG_SIGNING_PASSWORD`.
 Maven Central never lets you change or delete a published version.
 To fix a release, push a new patch tag.
-Local builds use `0.2.0-SNAPSHOT` from `gradle.properties`.
+Local builds use `0.1.0-SNAPSHOT` from `gradle.properties`.
 
 ## Not done yet
 
