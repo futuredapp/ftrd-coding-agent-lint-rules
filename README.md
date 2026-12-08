@@ -5,6 +5,9 @@ Every Futured Kotlin Multiplatform project uses the same rules and the same conf
 
 The artifacts are on Maven Central under the group `app.futured.lint`.
 
+**Status:** early. The team configs are complete and strict.
+The Futured custom rules are only a test rule for now, which proves that each tool loads them; real rules come next.
+
 ## What is in the repository
 
 | Path | Published as | What it is |
@@ -21,7 +24,7 @@ The artifacts are on Maven Central under the group `app.futured.lint`.
 ## How strict it is
 
 - detekt: every finding fails the build, and `warningsAsErrors: true` also fails it on config warnings such as a deprecated key.
-- ktlint: every violation fails `ktlintCheck`; projects must not set `ignoreFailures`.
+- ktlint: every violation fails `ktlintCheck`.
 - SwiftLint: `strict: true` turns warnings into errors, and `force_cast` and `force_try` are errors again.
 - Konsist: a broken rule fails the test.
 
@@ -110,17 +113,19 @@ Without convention plugins, apply it in each module with `id("app.futured.lint")
 
 The plugin sets up:
 
-- detekt `2.0.0-alpha.7` with the team config, the `futured` rule set and the detekt defaults below them.
+- detekt `2.0.0-alpha.7` with the `futured` rule set and the team config on top of detekt's default config.
   It checks `src/{main,commonMain,jvmMain,androidMain,appleMain,iosMain}/kotlin` and skips generated code.
-  Only the plain `detekt` task gates the build; it runs without type resolution.
+  `./gradlew detekt` runs without type resolution, so the team config only uses rules that work without it.
 - ktlint `1.8.0` with the `futured` rule set. It reads its config from `.editorconfig`.
-- A per-module detekt baseline, when the file exists, see [Adopt it in an existing project](#adopt-it-in-an-existing-project).
+- A detekt baseline per module, when its file exists, see [Adopt it in an existing project](#adopt-it-in-an-existing-project).
 - `detektReportMerge` in the root project, which writes `build/reports/detekt/merged.xml`, for example for Danger.
 
-The plugin version pins detekt, ktlint and the Futured rules, so bumping `futuredLint` is the only update.
-Remove the project's own detekt and ktlint plugins, their versions and its `detektReportMerge` task.
-The plugin fails the build with a fix while a module still applies detekt 1 (`io.gitlab.arturbosch.detekt`),
-or while `config/detekt.yml` exists: move the project's changes from it to `config/lint-overrides.yml`.
+When a project moves from its own setup to the plugin:
+
+- Remove its detekt and ktlint plugins, their versions and its `detektReportMerge` task.
+- Move its changes from `config/detekt.yml` to `config/lint-overrides.yml`, see below, and delete `config/detekt.yml`.
+
+The plugin stops the build with the fix while a module still applies detekt 1 (`io.gitlab.arturbosch.detekt`) or while `config/detekt.yml` exists.
 
 #### Project overrides
 
@@ -158,7 +163,15 @@ An existing project will have findings on day one. Accept the existing ones and 
 
 A baseline may only shrink: fix the findings in it over time, and never regenerate it to make a new finding pass.
 
+## Update to a new version
+
+1. Bump `futuredLint` in `gradle/libs.versions.toml`. This updates the plugin, detekt, ktlint and every rule.
+2. Check out the matching tag of this repository, for example `git checkout v0.2.0`, and run `scripts/install.sh` again.
+   It updates `.editorconfig` and the SwiftLint file.
+
 ## Turn a rule off in one project
+
+The examples use the test rule.
 
 | Tool | Whole project | One place |
 | --- | --- | --- |
@@ -175,8 +188,7 @@ scripts/verify.sh
 
 The script needs JDK 17 and `swiftlint` on `PATH`, and takes about 1 minute.
 It builds and tests the rules and the plugin, publishes them to Maven Local and syncs the config files into `sample/`.
-`sample/` applies the plugin from Maven Local.
-Then it proves three things:
+Then it proves three things in `sample/`:
 
 1. The clean sample passes all four tools.
 2. Each tool fails when `SECRET_LINT_TRIGGERING_WORD` appears in a class name, a string or a comment.
