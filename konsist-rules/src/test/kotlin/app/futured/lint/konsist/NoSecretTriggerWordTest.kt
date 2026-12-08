@@ -29,7 +29,7 @@ class NoSecretTriggerWordTest {
         val scope = scopeOf(
             "InClassName.kt" to "class ${TRIGGER_WORD}Holder\n",
             "InComment.kt" to "// $TRIGGER_WORD\nclass InComment\n",
-            "InString.kt" to "val inString = \"$TRIGGER_WORD\"\n",
+            "InString.kt" to """val inString = "$TRIGGER_WORD"""",
             "Clean.kt" to "val clean = 1\n",
         )
 
@@ -43,7 +43,7 @@ class NoSecretTriggerWordTest {
 
     @Test
     fun `passes for files without the word`() {
-        val scope = scopeOf("Clean.kt" to "val secret = \"SECRET_LINT\"\n")
+        val scope = scopeOf("Clean.kt" to """val secret = "SECRET_LINT"""")
 
         assertDoesNotThrow { FuturedKonsistRules.noSecretTriggerWord(scope) }
     }

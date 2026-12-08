@@ -25,8 +25,8 @@ ktlint {
 }
 
 detekt {
-    buildUponDefaultConfig = true
-    ignoreFailures = false
+    buildUponDefaultConfig.set(true)
+    ignoreFailures.set(false)
     // Team config first, project config second: keys in the project file win.
     config.setFrom(futuredDetektConfig, rootDir.resolve("config/detekt.yml"))
 }

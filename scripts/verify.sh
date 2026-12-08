@@ -81,7 +81,7 @@ expect_failure "SwiftLint" "futured_no_secret_trigger_word" 3 swiftlint_sample
 
 step "6/6 Strictness: one ordinary warning fails the build"
 rm -f "$KOTLIN_PROBE" "$SWIFT_PROBE"
-# MagicNumber is a detekt warning. maxIssues: 0 and warningsAsErrors: true make it fatal.
+# MagicNumber is an ordinary detekt finding. detekt 2 fails the build on any finding.
 cat > "$KOTLIN_PROBE" <<'KOTLIN'
 package app.futured.sample
 

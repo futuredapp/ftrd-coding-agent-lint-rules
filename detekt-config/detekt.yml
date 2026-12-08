@@ -1,24 +1,16 @@
-# Futured team detekt configuration.
+# Futured team detekt configuration for detekt 2.
 # Based on futuredapp/ftrd-coding-agent-kmp-template config/detekt.yml, made strict:
-# - maxIssues: 0 fails the build on the first finding.
-# - warningsAsErrors: true turns every warning into an error.
+# detekt 2 fails the build on the first finding, because every rule reports with severity error
+# and the Gradle plugin fails on error. detekt 1's `build.maxIssues` no longer exists.
+# warningsAsErrors: true turns config warnings, such as a deprecated key, into errors.
 # Projects layer their own file after this one; keys in the project file win.
-
-build:
-  maxIssues: 0
-  excludeCorrectable: false
-  weights:
-  # complexity: 2
-  # LongParameterList: 1
-  # style: 1
-  # comments: 1
 
 config:
   validation: true
   warningsAsErrors: true
   checkExhaustiveness: false
-  # when writing own rules with new properties, exclude the property path e.g.: 'my_rule_set,.*>.*>[my_property]'
-  excludes: ''
+  # when writing own rules with new properties, exclude the property path e.g.: ['my_rule_set', '.*>.*>[my_property]']
+  excludes: []
 
 naming:
   active: true
@@ -40,7 +32,7 @@ style:
   UnusedPrivateProperty:
     active: true
     allowedNames: '_|ignored|expected|serialVersionUID|commonMain|iosMain|androidMain|commonTest|iosTest|androidTest|debug|enterprise|release'
-  UnusedPrivateMember:
+  UnusedPrivateFunction:
     active: true
     ignoreAnnotated:
       - Composable
@@ -64,10 +56,10 @@ complexity:
       - Composable
   TooManyFunctions:
     active: true
-    thresholdInInterfaces: 25
-    thresholdInClasses: 25
-    thresholdInFiles: 20
-    thresholdInObjects: 20
+    allowedFunctionsPerInterface: 25
+    allowedFunctionsPerClass: 25
+    allowedFunctionsPerFile: 20
+    allowedFunctionsPerObject: 20
   LongMethod:
     active: true
     ignoreAnnotated:

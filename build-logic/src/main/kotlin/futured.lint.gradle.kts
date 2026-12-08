@@ -1,4 +1,4 @@
-import io.gitlab.arturbosch.detekt.Detekt
+import dev.detekt.gradle.Detekt
 import org.gradle.accessors.dm.LibrariesForLibs
 
 /*
@@ -7,7 +7,7 @@ Every finding fails the build.
  */
 plugins {
     id("org.jlleitschuh.gradle.ktlint")
-    id("io.gitlab.arturbosch.detekt")
+    id("dev.detekt")
 }
 
 val libs = the<LibrariesForLibs>()
@@ -19,17 +19,16 @@ ktlint {
 }
 
 detekt {
-    buildUponDefaultConfig = true
-    ignoreFailures = false
+    buildUponDefaultConfig.set(true)
+    ignoreFailures.set(false)
     config.setFrom(rootDir.resolve("detekt-config/detekt.yml"))
 }
 
 tasks.withType<Detekt>().configureEach {
     reports {
-        txt.required.set(true)
-        xml.required.set(true)
+        checkstyle.required.set(true)
         html.required.set(false)
         sarif.required.set(false)
-        md.required.set(false)
+        markdown.required.set(false)
     }
 }

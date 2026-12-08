@@ -1,8 +1,8 @@
 package app.futured.lint.detekt
 
-import io.gitlab.arturbosch.detekt.api.Config
-import io.gitlab.arturbosch.detekt.api.RuleSet
-import io.gitlab.arturbosch.detekt.api.RuleSetProvider
+import dev.detekt.api.RuleSet
+import dev.detekt.api.RuleSetId
+import dev.detekt.api.RuleSetProvider
 
 /**
  * Futured detekt rules. Their defaults live in `config/config.yml` inside this jar.
@@ -10,12 +10,12 @@ import io.gitlab.arturbosch.detekt.api.RuleSetProvider
  */
 class FuturedRuleSetProvider : RuleSetProvider {
 
-    override val ruleSetId: String = "futured"
+    override val ruleSetId: RuleSetId = RuleSetId("futured")
 
-    override fun instance(config: Config): RuleSet = RuleSet(
+    override fun instance(): RuleSet = RuleSet(
         ruleSetId,
         listOf(
-            NoSecretTriggerWord(config),
+            ::NoSecretTriggerWord,
         ),
     )
 }
