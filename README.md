@@ -27,7 +27,19 @@ The artifacts are on Maven Central under the group `app.futured.lint`.
 
 ## Use it in a project
 
-Requirements: JDK 17, Gradle 8.14 or newer, Kotlin 2.2 or newer.
+### Requirements
+
+| What | Version | Tested with |
+| --- | --- | --- |
+| Kotlin | 2.2 or newer | 2.2.21 and 2.4.0 |
+| Gradle | 8.14 or newer | 8.14.3 and 9.3.1 |
+| JDK that runs Gradle | 17 or newer | 17 |
+
+The plugin pins the lint tools, so the project must not declare its own versions of them:
+detekt `2.0.0-alpha.7`, ktlint `1.8.0` through ktlint-gradle `14.2.0`, and the Futured rules at the plugin's version.
+It only adds lint tasks and puts nothing on the app's classpath, so the app's own libraries are not affected.
+`konsist-rules` brings Konsist `1.0.0-beta.1` and JUnit `5.13.4` into the Konsist test module.
+
 The examples use version `0.1.0`; pick the latest from the [releases](https://github.com/futuredapp/ftrd-coding-agent-lint-rules/releases).
 `sample/` shows the whole setup; it reads the plugin and the rules from Maven Local, which `scripts/verify.sh` fills.
 
