@@ -10,6 +10,10 @@ dependencyResolutionManagement {
     repositoriesMode = RepositoriesMode.FAIL_ON_PROJECT_REPOS
     repositories {
         mavenCentral()
+        // The Gradle plugin builds against ktlint-gradle, which is published only to the Gradle Plugin Portal.
+        gradlePluginPortal {
+            content { includeGroup("org.jlleitschuh.gradle") }
+        }
     }
 }
 
@@ -20,4 +24,5 @@ include(
     ":detekt-rules",
     ":detekt-config",
     ":konsist-rules",
+    ":gradle-plugin",
 )

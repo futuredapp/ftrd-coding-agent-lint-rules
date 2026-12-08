@@ -1,0 +1,9 @@
+# Project changes to the Futured team detekt config. detekt reads this file after the team config, so keys here win.
+# Say why on each change. Example: switch off a Futured rule that misfires in this project.
+#
+# futured:
+#   NoSecretTriggerWord:
+#     active: false
+#
+complexity:
+  active: true

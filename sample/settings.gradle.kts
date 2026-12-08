@@ -1,5 +1,9 @@
 pluginManagement {
     repositories {
+        // Stands in for Maven Central, where the released plugin lives. scripts/verify.sh fills it.
+        mavenLocal {
+            content { includeGroup("app.futured.lint") }
+        }
         gradlePluginPortal()
         mavenCentral()
     }
@@ -8,7 +12,7 @@ pluginManagement {
 dependencyResolutionManagement {
     repositoriesMode = RepositoriesMode.FAIL_ON_PROJECT_REPOS
     repositories {
-        // Stands in for the real Maven repository until the rules are published. scripts/verify.sh fills it.
+        // Stands in for Maven Central, where the released rules live. scripts/verify.sh fills it.
         mavenLocal {
             content { includeGroup("app.futured.lint") }
         }
