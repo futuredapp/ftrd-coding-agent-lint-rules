@@ -53,6 +53,11 @@ style:
     active: true
     ignoreAnnotated:
       - Composable
+  ReturnCount:
+    active: true
+    # Early `?: return` and `if (...) return` at the top of a function don't count toward max.
+    # Without this, code gets bent into `?.let` chains only to stay under the limit.
+    excludeGuardClauses: true
 
 complexity:
   LongParameterList:
