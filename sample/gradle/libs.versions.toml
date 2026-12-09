@@ -3,7 +3,7 @@ futuredLint = "0.1.0-SNAPSHOT"
 kotlin = "2.4.0"
 ktlint = "1.8.0"
 ktlintGradlePlugin = "14.2.0"
-detekt = "1.23.8"
+detekt = "2.0.0-alpha.7"
 junit = "5.13.4"
 
 [libraries]
@@ -18,4 +18,4 @@ junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher
 [plugins]
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
 ktlint = { id = "org.jlleitschuh.gradle.ktlint", version.ref = "ktlintGradlePlugin" }
-detekt = { id = "io.gitlab.arturbosch.detekt", version.ref = "detekt" }
+detekt = { id = "dev.detekt", version.ref = "detekt" }

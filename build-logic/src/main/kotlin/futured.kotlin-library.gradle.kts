@@ -1,3 +1,5 @@
+import com.vanniktech.maven.publish.JavadocJar
+import com.vanniktech.maven.publish.KotlinJvm
 import org.gradle.accessors.dm.LibrariesForLibs
 import org.jetbrains.kotlin.gradle.dsl.KotlinVersion
 
@@ -26,9 +28,6 @@ kotlin {
     }
 }
 
-java {
-    withSourcesJar()
-}
 
 dependencies {
     testImplementation(platform(libs.junit.bom))
@@ -41,10 +40,7 @@ tasks.withType<Test>().configureEach {
     useJUnitPlatform()
 }
 
-publishing {
-    publications {
-        create<MavenPublication>("maven") {
-            from(components["java"])
-        }
-    }
+mavenPublishing {
+    // Maven Central needs a javadoc jar; the rules are documented in KDoc and the README.
+    configure(KotlinJvm(javadocJar = JavadocJar.Empty(), sourcesJar = true))
 }

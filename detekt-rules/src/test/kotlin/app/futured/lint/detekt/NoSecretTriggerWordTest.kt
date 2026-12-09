@@ -1,8 +1,8 @@
 package app.futured.lint.detekt
 
 import app.futured.lint.detekt.NoSecretTriggerWord.Companion.TRIGGER_WORD
-import io.gitlab.arturbosch.detekt.test.assertThat
-import io.gitlab.arturbosch.detekt.test.lint
+import dev.detekt.test.assertj.assertThat
+import dev.detekt.test.lint
 import org.junit.jupiter.api.Test
 
 class NoSecretTriggerWordTest {
@@ -11,7 +11,7 @@ class NoSecretTriggerWordTest {
     fun `reports the word in a class name`() {
         val findings = NoSecretTriggerWord().lint("class ${TRIGGER_WORD}Holder")
         assertThat(findings).hasSize(1)
-        assertThat(findings).hasStartSourceLocation(1, 7)
+        assertThat(findings.single()).hasStartSourceLocation(1, 7)
     }
 
     @Test

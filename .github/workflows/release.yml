@@ -19,7 +19,6 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: write
-      packages: write
     env:
       TAG: ${{ github.ref_name }}
     steps:
@@ -39,11 +38,23 @@ jobs:
         run: command -v swiftlint || brew install swiftlint
       - name: Build rules and prove every rule fires in sample/
         run: scripts/verify.sh
-      - name: Publish to GitHub Packages
+      - name: Publish to Maven Central
+        # Same secrets as futuredapp/arkitekt. Maven Central rejects unsigned artifacts,
+        # so stop here when a secret is missing instead of uploading without a signature.
         env:
-          ORG_GRADLE_PROJECT_GitHubPackagesUsername: ${{ github.actor }}
-          ORG_GRADLE_PROJECT_GitHubPackagesPassword: ${{ secrets.GITHUB_TOKEN }}
-        run: ./gradlew --console=plain publishAllPublicationsToGitHubPackagesRepository -Pversion="${TAG#v}"
+          ORG_GRADLE_PROJECT_mavenCentralUsername: ${{ secrets.MAVEN_CENTRAL_REPOSITORY_USERNAME }}
+          ORG_GRADLE_PROJECT_mavenCentralPassword: ${{ secrets.MAVEN_CENTRAL_REPOSITORY_PASSWORD }}
+          ORG_GRADLE_PROJECT_signingInMemoryKey: ${{ secrets.GPG_SIGNING_PRIVATE_KEY }}
+          ORG_GRADLE_PROJECT_signingInMemoryKeyPassword: ${{ secrets.GPG_SIGNING_PASSWORD }}
+        run: |
+          for name in mavenCentralUsername mavenCentralPassword signingInMemoryKey signingInMemoryKeyPassword; do
+            var="ORG_GRADLE_PROJECT_$name"
+            if [[ -z "${!var}" ]]; then
+              echo "::error::Secret for $name is missing in this repository"
+              exit 1
+            fi
+          done
+          ./gradlew --console=plain --no-configuration-cache publishAndReleaseToMavenCentral -Pversion="${TAG#v}"
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
