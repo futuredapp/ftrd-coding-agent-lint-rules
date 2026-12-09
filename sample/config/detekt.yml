@@ -1,9 +1,0 @@
-# Project detekt overrides. detekt reads this file after the Futured team config, so keys here win.
-# Example: switch off a Futured rule that misfires in this project.
-#
-# futured:
-#   NoSecretTriggerWord:
-#     active: false
-#
-complexity:
-  active: true

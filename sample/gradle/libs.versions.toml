@@ -1,15 +1,9 @@
 [versions]
 futuredLint = "0.1.0-SNAPSHOT"
 kotlin = "2.4.0"
-ktlint = "1.8.0"
-ktlintGradlePlugin = "14.2.0"
-detekt = "2.0.0-alpha.7"
 junit = "5.13.4"
 
 [libraries]
-futured-lint-ktlintRules = { module = "app.futured.lint:ktlint-rules", version.ref = "futuredLint" }
-futured-lint-detektRules = { module = "app.futured.lint:detekt-rules", version.ref = "futuredLint" }
-futured-lint-detektConfig = { module = "app.futured.lint:detekt-config", version.ref = "futuredLint" }
 futured-lint-konsistRules = { module = "app.futured.lint:konsist-rules", version.ref = "futuredLint" }
 junit-bom = { module = "org.junit:junit-bom", version.ref = "junit" }
 junit-jupiter = { module = "org.junit.jupiter:junit-jupiter" }
@@ -17,5 +11,5 @@ junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher
 
 [plugins]
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
-ktlint = { id = "org.jlleitschuh.gradle.ktlint", version.ref = "ktlintGradlePlugin" }
-detekt = { id = "dev.detekt", version.ref = "detekt" }
+# Pins detekt, ktlint and the Futured rules.
+futured-lint = { id = "app.futured.lint", version.ref = "futuredLint" }
