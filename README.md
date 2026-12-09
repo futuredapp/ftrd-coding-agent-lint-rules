@@ -133,10 +133,10 @@ A project changes the team detekt config only in `config/lint-overrides.yml`, wh
 Say why on each change:
 
 ```yaml
-naming:
-  PackageNaming:
-    # reason: `_template` is the scaffold that init_template.sh copies and renames.
-    excludes: ['**/_template/**']
+complexity:
+  LongParameterList:
+    # reason: the Ktorfit API interfaces mirror the backend endpoints, which take up to 8 query parameters.
+    functionThreshold: 8
 ```
 
 ### 4. Konsist

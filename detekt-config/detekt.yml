@@ -16,6 +16,11 @@ naming:
   active: true
   MatchingDeclarationName:
     active: false
+  PackageNaming:
+    active: true
+    # `_template` is the copy-paste scaffold for a new screen in the KMP templates, and projects keep it after init.
+    # The team .editorconfig already turns ktlint off for it.
+    excludes: ['**/_template/**']
   FunctionNaming:
     active: true
     excludes: ['**/test/**', '**/androidTest/**', '**/commonTest/**', '**/jvmTest/**', '**/androidUnitTest/**', '**/androidInstrumentedTest/**', '**/jsTest/**', '**/iosTest/**']
