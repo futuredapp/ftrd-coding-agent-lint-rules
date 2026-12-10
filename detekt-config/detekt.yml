@@ -18,8 +18,7 @@ naming:
     active: false
   PackageNaming:
     active: true
-    # `_template` is the copy-paste scaffold for a new screen in the KMP templates, and projects keep it after init.
-    # The team .editorconfig already turns ktlint off for it.
+    # `_template` is the copy-paste screen scaffold from the KMP templates. ktlint skips it too.
     excludes: ['**/_template/**']
   FunctionNaming:
     active: true
@@ -55,8 +54,7 @@ style:
       - Composable
   ReturnCount:
     active: true
-    # Early `?: return` and `if (...) return` at the top of a function don't count toward max.
-    # Without this, code gets bent into `?.let` chains only to stay under the limit.
+    # Otherwise early `?: return` guards push code into `?.let` chains just to stay under max.
     excludeGuardClauses: true
 
 complexity:
