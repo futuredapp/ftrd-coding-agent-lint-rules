@@ -166,7 +166,11 @@ class FuturedLintPlugin : Plugin<Project> {
 }
 
 /** The versions the plugin was released with. The rule artifacts always match the plugin version. */
-private class FuturedLintVersions(val group: String, val version: String, val ktlint: String) {
+private class FuturedLintVersions(
+    val group: String,
+    val version: String,
+    val ktlint: String,
+) {
     fun artifact(name: String, extension: String? = null): String =
         "$group:$name:$version" + extension?.let { "@$it" }.orEmpty()
 }

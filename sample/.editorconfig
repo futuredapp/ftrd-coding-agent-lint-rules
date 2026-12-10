@@ -37,5 +37,7 @@ ktlint_standard_no-empty-first-line-in-class-body = disabled
 ktlint_standard_no-blank-line-in-list = disabled
 ktlint_standard_blank-line-before-declaration = disabled
 ktlint_standard_annotation = disabled
+# Team vote: every class parameter on its own line, even a single one (the ktlint_official default).
+ktlint_class_signature_rule_force_multiline_when_parameter_count_greater_or_equal_than = 1
 ktlint_function_naming_ignore_when_annotated_with = Composable
 # <<< futured-lint <<<
