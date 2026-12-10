@@ -164,8 +164,32 @@ A published version never changes, so a project gets new rules only when it bump
 
 SwiftLint downloads the file on the first run and caches it in `<ios-dir>/.swiftlint/RemoteConfigCache`, which it adds to `.gitignore` by itself.
 When a later download fails, it uses the cache and prints a warning.
-Without network and without a cache, it falls back to its default config and loses `strict: true`, so the run passes with warnings only.
-When a fresh CI machine passes unexpectedly, look for `Falling back to default configuration` in the SwiftLint output.
+Without network and without a cache, or with a version that does not exist, it falls back to its default config.
+It loses `strict: true` with it, so the run passes with warnings only.
+SwiftLint has no option to fail instead, so the Run Script build phase checks its output.
+It runs in Xcode and in CI through `xcodebuild`:
+
+```sh
+if test -d "/opt/homebrew/bin/"; then
+  PATH="/opt/homebrew/bin/:${PATH}"
+fi
+export PATH
+
+if ! which swiftlint >/dev/null; then
+  echo "error: SwiftLint not installed, run: brew install swiftlint"
+  exit 1
+fi
+
+# SwiftLint passes everything with its default config when it cannot load the Futured config.
+output="$(swiftlint lint 2>&1)"
+status=$?
+echo "$output"
+if echo "$output" | grep -q "Falling back to default configuration"; then
+  echo "error: SwiftLint could not load the Futured config. Check the parent_config URL in .swiftlint.yml and the network."
+  exit 1
+fi
+exit $status
+```
 
 #### Project overrides
 
