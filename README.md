@@ -180,6 +180,11 @@ The examples use the test rule.
 | Konsist | Override the test in `ArchitectureTest` with both `@Test` and `@Disabled("reason")` | `@Suppress("konsist.no-secret-trigger-word")` |
 | SwiftLint | `disabled_rules: [futured_no_secret_trigger_word]` in the project `.swiftlint.yml` | `// swiftlint:disable:next futured_no_secret_trigger_word` |
 
+An override is temporary. Write the reason next to it, and remove it once the code follows the rule.
+For old findings, prefer a baseline, see [Adopt it in an existing project](#adopt-it-in-an-existing-project).
+It keeps the rule on for new code, while an override turns it off everywhere.
+A project rule that is useful beyond one project belongs in this repository, not in the project config.
+
 ## Develop
 
 ```sh
