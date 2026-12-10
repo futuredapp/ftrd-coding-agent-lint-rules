@@ -1,4 +1,6 @@
-parent_config: .swiftlint-futured.yml
+# The team config straight from this repository, so scripts/verify.sh tests the current version.
+# A project loads the published file by URL instead, see the README.
+parent_config: ../../swiftlint-config/swiftlint.yml
 # Every warning fails the build. SwiftLint ignores this key in a parent config, so it lives here.
 strict: true
 

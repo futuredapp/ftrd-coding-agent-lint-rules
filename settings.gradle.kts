@@ -23,6 +23,7 @@ include(
     ":ktlint-rules",
     ":detekt-rules",
     ":detekt-config",
+    ":swiftlint-config",
     ":konsist-rules",
     ":gradle-plugin",
 )

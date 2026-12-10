@@ -59,11 +59,9 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          # GitHub renames assets that start with a dot, so upload them without one.
+          # GitHub renames assets that start with a dot, so upload it without one.
           ASSETS="$RUNNER_TEMP/release-assets"
           mkdir -p "$ASSETS"
           cp config/.editorconfig "$ASSETS/futured.editorconfig"
-          cp config/swiftlint/.swiftlint-futured.yml "$ASSETS/swiftlint-futured.yml"
           gh release create "$TAG" --generate-notes --verify-tag \
-            "$ASSETS/futured.editorconfig" \
-            "$ASSETS/swiftlint-futured.yml"
+            "$ASSETS/futured.editorconfig"
