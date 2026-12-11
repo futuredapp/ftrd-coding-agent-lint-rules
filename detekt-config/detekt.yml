@@ -16,6 +16,10 @@ naming:
   active: true
   MatchingDeclarationName:
     active: false
+  PackageNaming:
+    active: true
+    # `_template` is the copy-paste screen scaffold from the KMP templates. ktlint skips it too.
+    excludes: ['**/_template/**']
   FunctionNaming:
     active: true
     excludes: ['**/test/**', '**/androidTest/**', '**/commonTest/**', '**/jvmTest/**', '**/androidUnitTest/**', '**/androidInstrumentedTest/**', '**/jsTest/**', '**/iosTest/**']
@@ -48,6 +52,10 @@ style:
     active: true
     ignoreAnnotated:
       - Composable
+  ReturnCount:
+    active: true
+    # Otherwise early `?: return` guards push code into `?.let` chains just to stay under max.
+    excludeGuardClauses: true
 
 complexity:
   LongParameterList:

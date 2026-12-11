@@ -10,7 +10,9 @@ import org.jetbrains.kotlin.psi.KtFile
  * Test rule that proves the Futured detekt rules run.
  * It reports [TRIGGER_WORD] wherever it appears in a file: names, strings, comments and KDoc.
  */
-class NoSecretTriggerWord(config: Config = Config.empty) : Rule(config, MESSAGE) {
+class NoSecretTriggerWord(
+    config: Config = Config.empty,
+) : Rule(config, MESSAGE) {
 
     override fun visitKtFile(file: KtFile) {
         super.visitKtFile(file)

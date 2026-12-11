@@ -49,7 +49,10 @@ internal object EditorconfigBlock {
  * The project's `iosApp/.swiftlint.yml`, which loads the team SwiftLint config from Maven Central by URL.
  * The version in the URL must match the plugin version, so Kotlin and Swift run the same release of the rules.
  */
-internal class SwiftlintConfig(group: String, private val version: String) {
+internal class SwiftlintConfig(
+    group: String,
+    private val version: String,
+) {
 
     private val groupPath = group.replace('.', '/')
     val url = "https://repo1.maven.org/maven2/$groupPath/swiftlint-config/$version/swiftlint-config-$version.yml"
