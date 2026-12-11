@@ -182,7 +182,10 @@ Each tool has one project file for overrides. Never change the team part itself.
 
 1. Write the reason next to each override.
 2. Override as little as possible: one place in the code before one path, and one path before the whole project.
-3. Treat an override as temporary. When a change makes sense for every project, make it in this repository instead.
+3. Treat an override as temporary: remove it once the code follows the rule.
+   When a change makes sense for every project, make it in this repository instead.
+4. For old findings, use a baseline instead, see [Adopt it in an existing project](#adopt-it-in-an-existing-project).
+   A baseline keeps the rule on for new code, an override turns it off everywhere.
 
 The build does not check overrides, so review each one in the pull request.
 A coding agent can switch a rule off to make its build pass, too.
