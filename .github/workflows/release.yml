@@ -58,10 +58,4 @@ jobs:
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          # GitHub renames assets that start with a dot, so upload it without one.
-          ASSETS="$RUNNER_TEMP/release-assets"
-          mkdir -p "$ASSETS"
-          cp config/.editorconfig "$ASSETS/futured.editorconfig"
-          gh release create "$TAG" --generate-notes --verify-tag \
-            "$ASSETS/futured.editorconfig"
+        run: gh release create "$TAG" --generate-notes --verify-tag
