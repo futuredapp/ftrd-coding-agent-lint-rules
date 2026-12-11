@@ -45,9 +45,15 @@ expect_failure() {
 
 step "1/6 Build, test and publish the rules to Maven Local"
 "$ROOT/gradlew" -p "$ROOT" --console=plain --quiet build publishToMavenLocal
+# Projects load the SwiftLint config by URL, so the published file must sit at the Maven path the URL names.
+VERSION="$(grep '^version=' "$ROOT/gradle.properties" | cut -d= -f2)"
+PUBLISHED_SWIFTLINT="$HOME/.m2/repository/app/futured/lint/swiftlint-config/$VERSION/swiftlint-config-$VERSION.yml"
+cmp -s "$ROOT/swiftlint-config/swiftlint.yml" "$PUBLISHED_SWIFTLINT" \
+  || fail "$PUBLISHED_SWIFTLINT is missing or differs from swiftlint-config/swiftlint.yml"
+echo "OK: swiftlint-config is published as $(basename "$PUBLISHED_SWIFTLINT")"
 
-step "2/6 Sync team config files into the sample"
-"$ROOT/scripts/install.sh" "$SAMPLE"
+step "2/6 Sync the team .editorconfig into the sample"
+sample_gradle --quiet futuredLintSync
 
 step "3/6 Clean sample passes every tool"
 sample_gradle --quiet --rerun-tasks check || fail "clean sample failed Gradle check"

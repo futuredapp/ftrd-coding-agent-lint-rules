@@ -3,8 +3,8 @@
 # - force_cast and force_try are errors again (the template lowered them to warnings).
 # - The project's .swiftlint.yml sets `strict: true`, which turns every warning into an error.
 #   It lives there because SwiftLint ignores `strict` in a parent config.
-# scripts/install.sh copies this file to <ios dir>/.swiftlint-futured.yml.
-# The project's .swiftlint.yml loads it with `parent_config: .swiftlint-futured.yml` and overrides below that line.
+# Published to Maven Central as app.futured.lint:swiftlint-config:<version>@yml.
+# The project's .swiftlint.yml loads it by URL with `parent_config:` and overrides below that line.
 
 disabled_rules:
   - line_length

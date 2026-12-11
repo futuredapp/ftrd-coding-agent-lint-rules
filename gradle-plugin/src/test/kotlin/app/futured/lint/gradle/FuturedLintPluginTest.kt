@@ -78,6 +78,43 @@ class FuturedLintPluginTest {
     }
 
     @Test
+    fun `a project without the team editorconfig block fails until futuredLintSync writes it`() {
+        writeProject(source = CLEAN_SOURCE)
+        write(".editorconfig", "root = true")
+
+        val failed = runner(CURRENT_GRADLE, "detekt").buildAndFail()
+        runner(CURRENT_GRADLE, "futuredLintSync").build()
+        runner(CURRENT_GRADLE, "detekt", "ktlintCheck").build()
+
+        assertThat(failed.output).contains(".editorconfig has no Futured block", "Fix: run ./gradlew futuredLintSync")
+        assertThat(projectDir.resolve(".editorconfig").readText()).startsWith(EditorconfigBlock.BEGIN)
+    }
+
+    @Test
+    fun `an iOS app with its own SwiftLint config fails with the migration`() {
+        writeProject(source = CLEAN_SOURCE)
+        write("iosApp/.swiftlint.yml", "disabled_rules:\n  - line_length")
+
+        val check = runner(CURRENT_GRADLE, "check").buildAndFail()
+        val sync = runner(CURRENT_GRADLE, "futuredLintSync").buildAndFail()
+
+        assertThat(check.output).contains(
+            "iosApp/.swiftlint.yml has no parent_config",
+            "Fix: start iosApp/.swiftlint.yml with `parent_config: https://repo1.maven.org/",
+        )
+        assertThat(sync.output).contains("futuredLintSync updated .editorconfig, but can't update iosApp/.swiftlint.yml")
+    }
+
+    @Test
+    fun `an iOS app that loads the team SwiftLint config passes`() {
+        writeProject(source = CLEAN_SOURCE)
+        // A snapshot plugin is not on Maven Central, so any parent_config passes, see SwiftlintConfig.
+        write("iosApp/.swiftlint.yml", "parent_config: ../swiftlint-config/swiftlint.yml\nstrict: true")
+
+        runner(CURRENT_GRADLE, "check").build()
+    }
+
+    @Test
     fun `an old project detekt config fails with a fix`() {
         writeProject(source = CLEAN_SOURCE)
         write(
@@ -118,15 +155,7 @@ class FuturedLintPluginTest {
             .filter { it.isNotEmpty() }
             .joinToString(separator = "\n", prefix = "plugins {\n", postfix = "\n}") { "    $it" }
         write("build.gradle.kts", plugins)
-        write(
-            ".editorconfig",
-            """
-            root = true
-
-            [*.{kt,kts}]
-            ktlint_code_style = android_studio
-            """.trimIndent(),
-        )
+        write(".editorconfig", EditorconfigBlock.sync(null, File(teamEditorconfig).readText()).trimEnd())
         write("src/main/kotlin/Main.kt", source)
     }
 
@@ -160,5 +189,6 @@ class FuturedLintPluginTest {
         """.trimIndent()
 
         val version: String = System.getProperty("futuredLint.version")
+        val teamEditorconfig: String = System.getProperty("futuredLint.teamEditorconfig")
     }
 }

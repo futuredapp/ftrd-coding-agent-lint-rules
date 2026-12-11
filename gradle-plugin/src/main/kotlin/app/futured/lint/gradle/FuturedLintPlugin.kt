@@ -20,7 +20,9 @@ import java.util.Properties
  * Apply it in the project's lint convention plugin, so every module gets it.
  *
  * A project changes the team detekt config only in `config/lint-overrides.yml`, which detekt reads after it.
- * ktlint reads its config from the project's `.editorconfig`, which `scripts/install.sh` fills.
+ * ktlint reads its config from the project's `.editorconfig`, and SwiftLint loads the team config by URL from
+ * `iosApp/.swiftlint.yml`. `futuredLintSync` writes both for the plugin version, and `futuredLintCheck`
+ * fails `check`, `detekt` and `ktlintCheck` while they differ from it.
  */
 class FuturedLintPlugin : Plugin<Project> {
 
@@ -46,6 +48,37 @@ class FuturedLintPlugin : Plugin<Project> {
         val versions = loadVersions()
         project.configureDetekt(versions)
         project.configureKtlint(versions)
+        project.configureTeamFiles(versions)
+    }
+
+    /**
+     * `futuredLintSync` and `futuredLintCheck` live in the root project, because the team files are the project's.
+     * The first module registers them, the others reach them by name, as with [rootReportMergeTask].
+     */
+    private fun Project.configureTeamFiles(versions: FuturedLintVersions) {
+        val root = rootProject
+        if (CHECK_TASK_NAME !in root.tasks.names) {
+            val teamEditorconfig = loadResource("team.editorconfig")
+            val configure = { task: FuturedLintTeamFilesTask ->
+                task.editorconfig.set(root.layout.projectDirectory.file(EditorconfigBlock.PATH))
+                task.swiftlintConfig.set(root.layout.projectDirectory.file(SwiftlintConfig.PATH))
+                task.teamEditorconfig.set(teamEditorconfig)
+                task.lintGroup.set(versions.group)
+                task.lintVersion.set(versions.version)
+            }
+            root.tasks.register(SYNC_TASK_NAME, FuturedLintSyncTask::class.java) { task ->
+                configure(task)
+                task.group = "formatting"
+                task.description = "Writes the Futured team files for this plugin version: .editorconfig and the SwiftLint URL."
+            }
+            root.tasks.register(CHECK_TASK_NAME, FuturedLintCheckTask::class.java) { task ->
+                configure(task)
+                task.group = "verification"
+                task.description = "Fails while the Futured team files differ from this plugin version."
+            }
+        }
+        val checkTask = root.tasks.named(CHECK_TASK_NAME)
+        tasks.matching { it.name in GATED_TASKS }.configureEach { it.dependsOn(checkTask) }
     }
 
     private fun Project.configureDetekt(versions: FuturedLintVersions) {
@@ -136,10 +169,7 @@ class FuturedLintPlugin : Plugin<Project> {
     }
 
     private fun loadVersions(): FuturedLintVersions {
-        val resource = checkNotNull(javaClass.getResource("versions.properties")) {
-            "app.futured.lint is missing its versions.properties resource"
-        }
-        val properties = Properties().apply { resource.openStream().use(::load) }
+        val properties = Properties().apply { load(loadResource("versions.properties").reader()) }
         return FuturedLintVersions(
             group = properties.getProperty("group"),
             version = properties.getProperty("version"),
@@ -147,7 +177,13 @@ class FuturedLintPlugin : Plugin<Project> {
         )
     }
 
+    private fun loadResource(name: String): String {
+        val resource = checkNotNull(javaClass.getResource(name)) { "app.futured.lint is missing its $name resource" }
+        return resource.readText()
+    }
+
     private companion object {
+        val GATED_TASKS = setOf("check", "detekt", "ktlintCheck")
         const val LEGACY_DETEKT_PLUGIN_ID = "io.gitlab.arturbosch.detekt"
         const val REPORT_MERGE_TASK = "detektReportMerge"
         const val OVERRIDES_PATH = "config/lint-overrides.yml"
