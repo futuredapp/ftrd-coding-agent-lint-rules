@@ -18,7 +18,7 @@ The Futured custom rules are only a test rule for now, which proves that each to
 | `detekt-config/detekt.yml` | `app.futured.lint:detekt-config@yml` | Team detekt config, which the plugin loads |
 | `konsist-rules/` | `app.futured.lint:konsist-rules` | `FuturedArchitectureTests` base class |
 | `config/.editorconfig` | synced by `scripts/install.sh` | Team ktlint config |
-| `config/swiftlint/.swiftlint-futured.yml` | synced by `scripts/install.sh` | Team SwiftLint config with the `futured_*` custom rules |
+| `swiftlint-config/swiftlint.yml` | `app.futured.lint:swiftlint-config@yml` | Team SwiftLint config with the `futured_*` custom rules, which a project's `.swiftlint.yml` loads by URL |
 | `sample/` | not published | A consuming project used by `scripts/verify.sh` |
 
 ## How strict it is
@@ -66,22 +66,19 @@ dependencyResolutionManagement {
 }
 ```
 
-### 2. Sync the config files
+### 2. Sync the ktlint config
 
 ```sh
 git clone https://github.com/futuredapp/ftrd-coding-agent-lint-rules
-ftrd-coding-agent-lint-rules/scripts/install.sh <project-dir> [ios-dir]
+ftrd-coding-agent-lint-rules/scripts/install.sh <project-dir>
 ```
 
-- `.editorconfig` gets the team block between marker lines.
-  Put project settings below the block; for ktlint the later section wins.
-- `<ios-dir>/.swiftlint-futured.yml` is the team SwiftLint file.
-  The script creates `<ios-dir>/.swiftlint.yml` with `parent_config: .swiftlint-futured.yml` and `strict: true` if it is missing.
-  `strict: true` must stay in the project file, because SwiftLint ignores it in a parent config.
+`.editorconfig` gets the team block between marker lines.
+Put project settings below the block; for ktlint the later section wins.
 
-Run the script again to update; it replaces only the managed parts.
-For a pinned version, take `futured.editorconfig` and `swiftlint-futured.yml` from that GitHub Release instead.
-GitHub strips the leading dot from release files, so save them as `.editorconfig` (inside the marker block) and `<ios-dir>/.swiftlint-futured.yml`.
+Run the script again to update; it replaces only the managed block.
+For a pinned version, take `futured.editorconfig` from that GitHub Release instead.
+GitHub strips the leading dot from release files, so paste its content inside the marker block of `.editorconfig`.
 
 ### 3. ktlint and detekt: the Gradle plugin
 
@@ -149,6 +146,68 @@ class ArchitectureTest : FuturedArchitectureTests()
 
 See `sample/konsistTest/build.gradle.kts` for the test task setup.
 
+### 5. SwiftLint
+
+`<ios-dir>/.swiftlint.yml` loads the team config from Maven Central, with the version in the URL.
+`swiftlint-config` is published from version `0.2.0` on:
+
+```yaml
+parent_config: https://repo1.maven.org/maven2/app/futured/lint/swiftlint-config/0.2.0/swiftlint-config-0.2.0.yml
+# Every warning fails the build. SwiftLint ignores this key in a parent config, so it lives here.
+strict: true
+
+# Project settings. Keys below override the Futured config.
+```
+
+Use the same version as `futuredLint` in `gradle/libs.versions.toml`.
+A published version never changes, so a project gets new rules only when it bumps the URL.
+
+SwiftLint downloads the file on the first run and caches it in `<ios-dir>/.swiftlint/RemoteConfigCache`, which it adds to `.gitignore` by itself.
+When a later download fails, it uses the cache and prints a warning.
+Without network and without a cache, or with a version that does not exist, it falls back to its default config.
+It loses `strict: true` with it, so the run passes with warnings only.
+SwiftLint has no option to fail instead, so the Run Script build phase checks its output.
+It runs in Xcode and in CI through `xcodebuild`:
+
+```sh
+if test -d "/opt/homebrew/bin/"; then
+  PATH="/opt/homebrew/bin/:${PATH}"
+fi
+export PATH
+
+if ! which swiftlint >/dev/null; then
+  echo "error: SwiftLint not installed, run: brew install swiftlint"
+  exit 1
+fi
+
+# SwiftLint passes everything with its default config when it cannot load the Futured config.
+output="$(swiftlint lint 2>&1)"
+status=$?
+echo "$output"
+if echo "$output" | grep -q "Falling back to default configuration"; then
+  echo "error: SwiftLint could not load the Futured config. Check the parent_config URL in .swiftlint.yml and the network."
+  exit 1
+fi
+exit $status
+```
+
+#### Project overrides
+
+Keys in the project `.swiftlint.yml` win over the team config. Say why on each change:
+
+```yaml
+disabled_rules:
+  - conditional_returns_on_newline # reason: legacy screens, fixed module by module
+
+type_name:
+  # reason: generated API models use one-letter names.
+  min_length: 1
+  max_length: 50
+```
+
+A rule block in the project file replaces the team block for that rule, it does not merge with it.
+Copy every key of the team block you want to keep: above, leaving out `max_length` would drop the team's 50 for SwiftLint's default 40.
+
 ## Adopt it in an existing project
 
 An existing project will have findings on day one. Accept the existing ones and fail only on new ones:
@@ -166,8 +225,9 @@ A baseline may only shrink: fix the findings in it over time, and never regenera
 ## Update to a new version
 
 1. Bump `futuredLint` in `gradle/libs.versions.toml`. This updates the plugin, detekt, ktlint and every rule.
-2. Check out the matching tag of this repository, for example `git checkout v0.2.0`, and run `scripts/install.sh` again.
-   It updates `.editorconfig` and the SwiftLint file.
+2. Set the same version twice in the `parent_config` URL in `<ios-dir>/.swiftlint.yml`.
+3. Check out the matching tag of this repository, for example `git checkout v0.2.0`, and run `scripts/install.sh` again.
+   It updates `.editorconfig`.
 
 ## Turn a rule off in one project
 
@@ -187,7 +247,9 @@ scripts/verify.sh
 ```
 
 The script needs JDK 17 and `swiftlint` on `PATH`, and takes about 1 minute.
-It builds and tests the rules and the plugin, publishes them to Maven Local and syncs the config files into `sample/`.
+It builds and tests the rules and the plugin, publishes them to Maven Local and syncs `.editorconfig` into `sample/`.
+It also checks that `swiftlint-config` lands at the Maven path the `parent_config` URL names.
+`sample/iosApp/.swiftlint.yml` loads the team SwiftLint config straight from `swiftlint-config/`, so the run tests the current version.
 Then it proves three things in `sample/`:
 
 1. The clean sample passes all four tools.
@@ -211,8 +273,8 @@ To try it by hand, put the word anywhere in `sample/` and run `./gradlew -p samp
 1. Merge to `main` through a pull request; the `verify` check must pass.
 2. Push a tag `vX.Y.Z` with a strict semantic version, for example `v0.2.0`.
    Only repository admins can create, move or delete tags.
-3. `.github/workflows/release.yml` runs `scripts/verify.sh`, signs the artifacts and publishes version `X.Y.Z` of the rules, the team config and the plugin to Maven Central.
-4. It then creates a GitHub Release with generated notes and attaches `futured.editorconfig` and `swiftlint-futured.yml`.
+3. `.github/workflows/release.yml` runs `scripts/verify.sh`, signs the artifacts and publishes version `X.Y.Z` of the rules, the team configs and the plugin to Maven Central.
+4. It then creates a GitHub Release with generated notes and attaches `futured.editorconfig`.
 
 The workflow needs these repository secrets: `MAVEN_CENTRAL_REPOSITORY_USERNAME`, `MAVEN_CENTRAL_REPOSITORY_PASSWORD`, `GPG_SIGNING_PRIVATE_KEY` and `GPG_SIGNING_PASSWORD`.
 Maven Central never lets you change or delete a published version.
@@ -221,7 +283,8 @@ Local builds use `0.1.0-SNAPSHOT` from `gradle.properties`.
 
 ## Not done yet
 
-- A plugin task that writes `.editorconfig` and the SwiftLint file, so the plugin version also pins them and `install.sh` goes away.
+- A plugin task that writes `.editorconfig` and the version in the SwiftLint URL, and a check that fails when they differ from the plugin version.
+  Then the plugin version pins all of them and `install.sh` goes away.
 - A check that a detekt baseline only shrinks.
 - Real rules. The test rule shows where each kind of rule goes.
 
