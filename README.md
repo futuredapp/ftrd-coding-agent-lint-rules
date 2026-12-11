@@ -38,7 +38,7 @@ The plugin pins the lint tools, so the project must not declare its own versions
 detekt `2.0.0-alpha.7`, ktlint `1.8.0` through ktlint-gradle `14.2.0`, and the Futured rules at the plugin's version.
 It only adds lint tasks and puts nothing on the app's classpath, so the app's own libraries are not affected.
 
-The examples use version `0.1.0`; pick the latest from the [releases](https://github.com/futuredapp/ftrd-coding-agent-lint-rules/releases).
+The examples use version `0.2.0`; pick the latest from the [releases](https://github.com/futuredapp/ftrd-coding-agent-lint-rules/releases).
 `sample/` shows the whole setup.
 
 ### 1. Repositories
@@ -69,7 +69,7 @@ In a project with convention plugins, such as the KMP template, apply it in the 
 ```toml
 # gradle/libs.versions.toml
 [versions]
-futuredLint = "0.1.0"
+futuredLint = "0.2.0"
 
 [libraries]
 gradlePlugin-futuredLint = { module = "app.futured.lint:gradle-plugin", version.ref = "futuredLint" }
@@ -87,7 +87,7 @@ plugins {
 }
 ```
 
-Without convention plugins, apply it in each module with `id("app.futured.lint") version "0.1.0"`.
+Without convention plugins, apply it in each module with `id("app.futured.lint") version "0.2.0"`.
 
 The plugin sets up:
 
@@ -123,7 +123,7 @@ A project without `iosApp/.swiftlint.yml` has only the `.editorconfig` part.
 
 ### 3. Konsist
 
-Add a JVM test module, depend on `app.futured.lint:konsist-rules:0.1.0` and extend the base class:
+Add a JVM test module, depend on `app.futured.lint:konsist-rules:0.2.0` and extend the base class:
 
 ```kotlin
 class ArchitectureTest : FuturedArchitectureTests()
@@ -341,10 +341,11 @@ To try it by hand, put the word anywhere in `sample/` and run `./gradlew -p samp
    Only repository admins can create, move or delete tags.
 3. `.github/workflows/release.yml` runs `scripts/verify.sh`, signs the artifacts and publishes version `X.Y.Z` of the rules, the team configs and the plugin to Maven Central.
 4. It then creates a GitHub Release with generated notes.
+5. Open a pull request that moves the README examples to `X.Y.Z`, and `gradle.properties` and `sample/gradle/libs.versions.toml` to the next `-SNAPSHOT`.
 
 The workflow needs these repository secrets: `MAVEN_CENTRAL_REPOSITORY_USERNAME`, `MAVEN_CENTRAL_REPOSITORY_PASSWORD`, `GPG_SIGNING_PRIVATE_KEY` and `GPG_SIGNING_PASSWORD`.
 Maven Central never lets you change or delete a published version; to fix a release, push a new patch tag.
-Local builds use `0.1.0-SNAPSHOT` from `gradle.properties`.
+Local builds use `0.3.0-SNAPSHOT` from `gradle.properties`.
 
 ## Not done yet
 
