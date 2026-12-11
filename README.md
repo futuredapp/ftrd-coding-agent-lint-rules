@@ -17,7 +17,7 @@ The Futured custom rules are only a test rule for now, which proves that each to
 | `detekt-rules/` | `app.futured.lint:detekt-rules` | detekt rule set `futured`, enabled by its bundled `config/config.yml` |
 | `detekt-config/detekt.yml` | `app.futured.lint:detekt-config@yml` | Team detekt config, which the plugin loads |
 | `konsist-rules/` | `app.futured.lint:konsist-rules` | `FuturedArchitectureTests` base class |
-| `config/.editorconfig` | synced by `scripts/install.sh` | Team ktlint config |
+| `config/.editorconfig` | inside the plugin, written by `./gradlew futuredLintSync` | Team ktlint config |
 | `swiftlint-config/swiftlint.yml` | `app.futured.lint:swiftlint-config@yml` | Team SwiftLint config with the `futured_*` custom rules, which a project's `.swiftlint.yml` loads by URL |
 | `sample/` | not published | A consuming project used by `scripts/verify.sh` |
 
@@ -66,21 +66,7 @@ dependencyResolutionManagement {
 }
 ```
 
-### 2. Sync the ktlint config
-
-```sh
-git clone https://github.com/futuredapp/ftrd-coding-agent-lint-rules
-ftrd-coding-agent-lint-rules/scripts/install.sh <project-dir>
-```
-
-`.editorconfig` gets the team block between marker lines.
-Put project settings below the block; for ktlint the later section wins.
-
-Run the script again to update; it replaces only the managed block.
-For a pinned version, take `futured.editorconfig` from that GitHub Release instead.
-GitHub strips the leading dot from release files, so paste its content inside the marker block of `.editorconfig`.
-
-### 3. ktlint and detekt: the Gradle plugin
+### 2. ktlint and detekt: the Gradle plugin
 
 Apply `app.futured.lint` to every Kotlin module.
 In a project with convention plugins, such as the KMP template, apply it in the lint convention plugin:
@@ -116,13 +102,30 @@ The plugin sets up:
 - ktlint `1.8.0` with the `futured` rule set. It reads its config from `.editorconfig`.
 - A detekt baseline per module, when its file exists, see [Adopt it in an existing project](#adopt-it-in-an-existing-project).
 - `detektReportMerge` in the root project, which writes `build/reports/detekt/merged.xml`, for example for Danger.
+- `futuredLintSync` and `futuredLintCheck` in the root project, for the team files the project keeps in its repository, see [Team files](#team-files).
 
 When a project moves from its own setup to the plugin:
 
 - Remove its detekt and ktlint plugins, their versions and its `detektReportMerge` task.
 - Move its changes from `config/detekt.yml` to `config/lint-overrides.yml`, see below, and delete `config/detekt.yml`.
+- Run `./gradlew futuredLintSync` and move `iosApp/.swiftlint.yml` to the team config, see [SwiftLint](#4-swiftlint).
 
 The plugin stops the build with the fix while a module still applies detekt 1 (`io.gitlab.arturbosch.detekt`) or while `config/detekt.yml` exists.
+
+#### Team files
+
+Two team files live in the project's repository, because the IDE and Xcode read them from there:
+the ktlint block in `.editorconfig` and the SwiftLint config URL in `iosApp/.swiftlint.yml`.
+The plugin carries both for its version:
+
+- `./gradlew futuredLintSync` writes the team block into `.editorconfig` between marker lines and the plugin version into the SwiftLint URL.
+  Put project settings below the block; for ktlint the later section wins.
+- `futuredLintCheck` runs before `check`, `detekt` and `ktlintCheck`.
+  It fails while the block differs from the plugin's, while the SwiftLint URL has another version,
+  or while `iosApp/.swiftlint.yml` does not load the team config with `strict: true`.
+  The error says how to fix it.
+
+A project without `iosApp/.swiftlint.yml` has only the `.editorconfig` part.
 
 #### Project overrides
 
@@ -136,7 +139,7 @@ naming:
     excludes: ['**/_template/**']
 ```
 
-### 4. Konsist
+### 3. Konsist
 
 Add a JVM test module, depend on `app.futured.lint:konsist-rules:0.1.0` and extend the base class:
 
@@ -146,9 +149,9 @@ class ArchitectureTest : FuturedArchitectureTests()
 
 See `sample/konsistTest/build.gradle.kts` for the test task setup.
 
-### 5. SwiftLint
+### 4. SwiftLint
 
-`<ios-dir>/.swiftlint.yml` loads the team config from Maven Central, with the version in the URL.
+`iosApp/.swiftlint.yml` loads the team config from Maven Central, with the version in the URL.
 `swiftlint-config` is published from version `0.2.0` on:
 
 ```yaml
@@ -159,10 +162,10 @@ strict: true
 # Project settings. Keys below override the Futured config.
 ```
 
-Use the same version as `futuredLint` in `gradle/libs.versions.toml`.
-A published version never changes, so a project gets new rules only when it bumps the URL.
+The version must be the plugin version: `futuredLintSync` writes it and `futuredLintCheck` fails while it differs.
+A published version never changes, so a project gets new rules only when it bumps the plugin.
 
-SwiftLint downloads the file on the first run and caches it in `<ios-dir>/.swiftlint/RemoteConfigCache`, which it adds to `.gitignore` by itself.
+SwiftLint downloads the file on the first run and caches it in `iosApp/.swiftlint/RemoteConfigCache`, which it adds to `.gitignore` by itself.
 When a later download fails, it uses the cache and prints a warning.
 Without network and without a cache, or with a version that does not exist, it falls back to its default config.
 It loses `strict: true` with it, so the run passes with warnings only.
@@ -217,7 +220,7 @@ An existing project will have findings on day one. Accept the existing ones and 
 2. detekt: run `./gradlew detektBaseline`.
    It writes `config/detekt-baseline/<module>.xml` for each module, for example `shared-ui.xml` for `:shared:ui`.
    Commit the files. From then on, findings listed there are ignored and any new finding fails the build.
-3. SwiftLint 0.55 or newer: run `swiftlint lint --write-baseline swiftlint-baseline.json` once in `<ios-dir>`, commit the file,
+3. SwiftLint 0.55 or newer: run `swiftlint lint --write-baseline swiftlint-baseline.json` once in `iosApp`, commit the file,
    and run `swiftlint lint --baseline swiftlint-baseline.json` in the Xcode build phase and in CI.
 
 A baseline may only shrink: fix the findings in it over time, and never regenerate it to make a new finding pass.
@@ -225,9 +228,8 @@ A baseline may only shrink: fix the findings in it over time, and never regenera
 ## Update to a new version
 
 1. Bump `futuredLint` in `gradle/libs.versions.toml`. This updates the plugin, detekt, ktlint and every rule.
-2. Set the same version twice in the `parent_config` URL in `<ios-dir>/.swiftlint.yml`.
-3. Check out the matching tag of this repository, for example `git checkout v0.2.0`, and run `scripts/install.sh` again.
-   It updates `.editorconfig`.
+2. Run `./gradlew futuredLintSync`. It updates the team block in `.editorconfig` and the version in the SwiftLint URL.
+3. Commit everything in one pull request. Until step 2 runs, `futuredLintCheck` fails the build.
 
 ## Turn a rule off in one project
 
@@ -247,7 +249,7 @@ scripts/verify.sh
 ```
 
 The script needs JDK 17 and `swiftlint` on `PATH`, and takes about 1 minute.
-It builds and tests the rules and the plugin, publishes them to Maven Local and syncs `.editorconfig` into `sample/`.
+It builds and tests the rules and the plugin, publishes them to Maven Local and runs `futuredLintSync` in `sample/`.
 It also checks that `swiftlint-config` lands at the Maven path the `parent_config` URL names.
 `sample/iosApp/.swiftlint.yml` loads the team SwiftLint config straight from `swiftlint-config/`, so the run tests the current version.
 Then it proves three things in `sample/`:
@@ -274,7 +276,7 @@ To try it by hand, put the word anywhere in `sample/` and run `./gradlew -p samp
 2. Push a tag `vX.Y.Z` with a strict semantic version, for example `v0.2.0`.
    Only repository admins can create, move or delete tags.
 3. `.github/workflows/release.yml` runs `scripts/verify.sh`, signs the artifacts and publishes version `X.Y.Z` of the rules, the team configs and the plugin to Maven Central.
-4. It then creates a GitHub Release with generated notes and attaches `futured.editorconfig`.
+4. It then creates a GitHub Release with generated notes.
 
 The workflow needs these repository secrets: `MAVEN_CENTRAL_REPOSITORY_USERNAME`, `MAVEN_CENTRAL_REPOSITORY_PASSWORD`, `GPG_SIGNING_PRIVATE_KEY` and `GPG_SIGNING_PASSWORD`.
 Maven Central never lets you change or delete a published version.
@@ -283,8 +285,6 @@ Local builds use `0.1.0-SNAPSHOT` from `gradle.properties`.
 
 ## Not done yet
 
-- A plugin task that writes `.editorconfig` and the version in the SwiftLint URL, and a check that fails when they differ from the plugin version.
-  Then the plugin version pins all of them and `install.sh` goes away.
 - A check that a detekt baseline only shrinks.
 - Real rules. The test rule shows where each kind of rule goes.
 

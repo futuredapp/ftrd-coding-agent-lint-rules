@@ -51,7 +51,9 @@ gradlePlugin {
 }
 
 // The plugin adds the rule artifacts at its own version and pins ktlint, so it carries those versions inside.
+// It also carries the team .editorconfig block, which futuredLintSync writes into the project.
 val generateVersions by tasks.registering {
+    val teamEditorconfig = rootProject.layout.projectDirectory.file("config/.editorconfig")
     val outputDir = layout.buildDirectory.dir("generated/futured-lint-versions")
     val values = mapOf(
         "group" to project.group.toString(),
@@ -59,11 +61,14 @@ val generateVersions by tasks.registering {
         "ktlint" to libs.versions.ktlint.get(),
     )
     inputs.properties(values)
+    inputs.file(teamEditorconfig)
     outputs.dir(outputDir)
     doLast {
-        val file = outputDir.get().file("app/futured/lint/gradle/versions.properties").asFile
-        file.parentFile.mkdirs()
-        file.writeText(values.entries.joinToString("\n", postfix = "\n") { "${it.key}=${it.value}" })
+        val dir = outputDir.get().dir("app/futured/lint/gradle").asFile
+        dir.mkdirs()
+        dir.resolve("versions.properties")
+            .writeText(values.entries.joinToString("\n", postfix = "\n") { "${it.key}=${it.value}" })
+        teamEditorconfig.asFile.copyTo(dir.resolve("team.editorconfig"), overwrite = true)
     }
 }
 sourceSets.main {
@@ -80,6 +85,7 @@ tasks.test {
         "publishToMavenLocal",
     )
     systemProperty("futuredLint.version", project.version.toString())
+    systemProperty("futuredLint.teamEditorconfig", rootProject.file("config/.editorconfig").path)
 }
 
 mavenPublishing {

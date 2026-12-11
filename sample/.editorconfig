@@ -1,7 +1,8 @@
-# >>> futured-lint: managed by ftrd-coding-agent-lint-rules, do not edit inside >>>
+# >>> futured-lint: managed by app.futured.lint (./gradlew futuredLintSync), do not edit inside >>>
 # Futured team ktlint configuration.
 # Based on futuredapp/ftrd-coding-agent-kmp-template .editorconfig.
-# scripts/install.sh copies this block into a project's .editorconfig between marker lines.
+# The Gradle plugin carries this block, and ./gradlew futuredLintSync writes it into a project's .editorconfig
+# between marker lines.
 # Project overrides go below the block; for ktlint the later section wins.
 root = true
 
