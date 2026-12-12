@@ -6,7 +6,8 @@ Every Futured Kotlin Multiplatform project uses the same rules and the same conf
 The artifacts are on Maven Central under the group `app.futured.lint`.
 
 **Status:** early. The team configs are complete and strict.
-The Futured custom rules are only a test rule for now, which proves that each tool loads them; real rules come next.
+Each tool has a test rule, which proves that it loads the Futured rules.
+The first real rule is the Konsist rule `screen-has-component`; more come next.
 
 ## What it checks
 
@@ -132,6 +133,13 @@ class ArchitectureTest : FuturedArchitectureTests()
 `konsist-rules` brings Konsist `1.0.0-beta.1` and JUnit `5.13.4` into the test module.
 See `sample/konsistTest/build.gradle.kts` for the test task setup.
 
+The test class inherits every Futured rule, so a new rule reaches the project with the next version bump:
+
+| Rule id | Checks |
+| --- | --- |
+| `screen-has-component` | Every `*Screen` interface in a `ui` package is implemented by a `*Component` class in the same package, as in the KMP template |
+| `no-secret-trigger-word` | Test rule, see [Develop](#develop) |
+
 ### 4. SwiftLint
 
 `iosApp/.swiftlint.yml` loads the team config from Maven Central, with the version in the URL.
@@ -194,7 +202,7 @@ A coding agent can switch a rule off to make its build pass, too.
 | --- | --- | --- |
 | ktlint | `.editorconfig`, below the team block | `@Suppress("ktlint:standard:max-line-length")` |
 | detekt | `config/lint-overrides.yml` | `@Suppress("MagicNumber")` |
-| Konsist | `ArchitectureTest` | `@Suppress("konsist.no-secret-trigger-word")` |
+| Konsist | `ArchitectureTest` | `@Suppress("konsist.screen-has-component")` |
 | SwiftLint | `iosApp/.swiftlint.yml`, below `strict: true` | `// swiftlint:disable:next force_unwrapping` |
 
 ### ktlint
@@ -321,7 +329,7 @@ Then it proves three things in `sample/`:
 
 1. The clean sample passes all four tools.
 2. Each tool fails when `SECRET_LINT_TRIGGERING_WORD` appears in a class name, a string or a comment.
-3. One ordinary finding fails detekt and one warning fails SwiftLint.
+3. One ordinary finding fails detekt, one warning fails SwiftLint, and a `*Screen` without its `*Component` fails Konsist.
 
 The word comes from the test rule, which every tool has.
 
@@ -350,7 +358,7 @@ Local builds use `0.3.0-SNAPSHOT` from `gradle.properties`.
 ## Not done yet
 
 - A check that a detekt baseline only shrinks.
-- Real rules. The test rule shows where each kind of rule goes.
+- More real rules. Konsist has the first one; the test rule shows where each kind of rule goes.
 
 ## License
 

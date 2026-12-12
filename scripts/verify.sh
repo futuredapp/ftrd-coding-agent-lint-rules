@@ -85,7 +85,7 @@ expect_failure "detekt" "NoSecretTriggerWord" 3 sample_gradle :app:detekt
 expect_failure "Konsist" "TriggerProbe.kt" 1 sample_gradle :konsistTest:test
 expect_failure "SwiftLint" "futured_no_secret_trigger_word" 3 swiftlint_sample
 
-step "6/6 Strictness: one ordinary warning fails the build"
+step "6/6 Strictness: one ordinary finding fails the build"
 rm -f "$KOTLIN_PROBE" "$SWIFT_PROBE"
 # MagicNumber is an ordinary detekt finding. detekt 2 fails the build on any finding.
 cat > "$KOTLIN_PROBE" <<'KOTLIN'
@@ -97,5 +97,12 @@ KOTLIN
 printf 'struct TriggerProbe {}  \n' > "$SWIFT_PROBE"
 expect_failure "detekt" "MagicNumber" 1 sample_gradle :app:detekt
 expect_failure "SwiftLint" "trailing_whitespace" 1 swiftlint_sample
+# A screen contract without the Component that implements it breaks the first real Konsist rule.
+cat > "$KOTLIN_PROBE" <<'KOTLIN'
+package app.futured.sample.ui.probe
+
+interface ProbeScreen
+KOTLIN
+expect_failure "Konsist" "screen-has-component" 1 sample_gradle :konsistTest:test
 
 printf '\nAll checks passed.\n'

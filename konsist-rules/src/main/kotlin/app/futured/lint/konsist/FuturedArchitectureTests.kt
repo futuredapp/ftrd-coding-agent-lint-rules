@@ -19,4 +19,8 @@ abstract class FuturedArchitectureTests {
     @Test
     @DisplayName(FuturedKonsistRules.NO_SECRET_TRIGGER_WORD)
     open fun noSecretTriggerWord() = FuturedKonsistRules.noSecretTriggerWord(scope)
+
+    @Test
+    @DisplayName(FuturedKonsistRules.SCREEN_HAS_COMPONENT)
+    open fun screenHasComponent() = FuturedKonsistRules.screenHasComponent(scope)
 }
