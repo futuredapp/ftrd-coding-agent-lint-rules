@@ -30,6 +30,7 @@ ij_kotlin_allow_trailing_comma_on_call_site = true
 continuation_indent_size = 4
 
 ktlint_code_style = android_studio
+# reason: not recorded for the disabled rules and the class signature setting below; they come from the KMP template.
 ktlint_standard_import-ordering = disabled
 ktlint_standard_function-signature = disabled
 ktlint_standard_context-receiver-wrapping = disabled

@@ -4,6 +4,11 @@
 # and the Gradle plugin fails on error. detekt 1's `build.maxIssues` no longer exists.
 # warningsAsErrors: true turns config warnings, such as a deprecated key, into errors.
 # Projects layer their own file after this one; keys in the project file win.
+#
+# Every key that differs from detekt's default says why with `# reason:`.
+# "not recorded" marks values taken from the KMP template without a known reason: add one, or remove the key.
+# Rules that need type resolution don't run yet, because the plugin runs detekt without it:
+# https://github.com/futuredapp/ftrd-coding-agent-lint-rules/issues/10
 
 config:
   validation: true
@@ -15,61 +20,69 @@ config:
 naming:
   active: true
   MatchingDeclarationName:
-    active: false
+    active: false # reason: not recorded
   PackageNaming:
     active: true
-    # `_template` is the copy-paste screen scaffold from the KMP templates. ktlint skips it too.
+    # reason: `_template` is the copy-paste screen scaffold from the KMP templates. ktlint skips it too.
     excludes: ['**/_template/**']
   FunctionNaming:
     active: true
-    excludes: ['**/test/**', '**/androidTest/**', '**/commonTest/**', '**/jvmTest/**', '**/androidUnitTest/**', '**/androidInstrumentedTest/**', '**/jsTest/**', '**/iosTest/**']
-    functionPattern: '[a-z][a-zA-Z0-9]*'
-    excludeClassPattern: '$^'
+    # reason: Composable functions are named in PascalCase.
     ignoreAnnotated:
       - Composable
       - Preview
   TopLevelPropertyNaming:
-    constantPattern: '[A-Za-z][_A-Za-z0-9]*'
+    constantPattern: '[A-Za-z][_A-Za-z0-9]*' # reason: not recorded
 
 style:
   active: true
   UnusedPrivateProperty:
     active: true
+    # Needs type resolution, see the note at the top.
+    # reason: Gradle source sets and build types are declared as unused properties, `val commonMain by getting`.
     allowedNames: '_|ignored|expected|serialVersionUID|commonMain|iosMain|androidMain|commonTest|iosTest|androidTest|debug|enterprise|release'
   UnusedPrivateFunction:
     active: true
+    # Needs type resolution, see the note at the top.
+    # reason: a private preview is called only by the IDE. Composable: not recorded.
     ignoreAnnotated:
       - Composable
       - Preview
   MaxLineLength:
     active: true
-    maxLineLength: 140 # Keep aligned with .editorconfig file to prevent false positives
+    maxLineLength: 140 # reason: the team line length, the same as max_line_length in .editorconfig
   MagicNumber:
     active: true
+    # reason: previews hold sample data.
     ignoreAnnotated:
       - Preview
   DestructuringDeclarationWithTooManyEntries:
     active: true
+    # reason: not recorded
     ignoreAnnotated:
       - Composable
   ReturnCount:
     active: true
-    # Otherwise early `?: return` guards push code into `?.let` chains just to stay under max.
+    # reason: otherwise early `?: return` guards push code into `?.let` chains just to stay under max.
     excludeGuardClauses: true
 
 complexity:
   LongParameterList:
     active: true
+    # Needs type resolution, see the note at the top.
+    # reason: a Composable takes its state, modifier and callbacks as parameters.
     ignoreAnnotated:
       - Composable
   TooManyFunctions:
     active: true
+    # reason: not recorded
     allowedFunctionsPerInterface: 25
     allowedFunctionsPerClass: 25
     allowedFunctionsPerFile: 20
     allowedFunctionsPerObject: 20
   LongMethod:
     active: true
+    # reason: a Composable layout is one long function.
     ignoreAnnotated:
       - Composable
       - Preview
