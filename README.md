@@ -337,6 +337,9 @@ scripts/verify.sh
 ```
 
 The script needs JDK 17 and `swiftlint` on `PATH`, and takes about 1 minute.
+CI pins SwiftLint in `.github/actions/setup-swiftlint/action.yml`, because a new SwiftLint can report differently.
+The script warns when the `swiftlint` on your `PATH` is another version.
+To move CI to a new SwiftLint, change the version and the checksum there, the `digest` of `portable_swiftlint.zip` in the release.
 It builds and tests the rules and the plugin, publishes them to Maven Local and runs `futuredLintSync` in `sample/`.
 It also checks that `swiftlint-config` lands at the Maven path the `parent_config` URL names.
 `sample/iosApp/.swiftlint.yml` loads the team SwiftLint config straight from `swiftlint-config/`, so the run tests the current version.
