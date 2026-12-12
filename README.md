@@ -238,9 +238,9 @@ fun isRedirect(code: Int) = code in 300..399
 ```
 
 ```swift
-// reason: the URL is a constant, so it always parses
+// reason: hosts is a constant with one item
 // swiftlint:disable:next force_unwrapping
-let homepage = URL(string: "https://www.futured.app")!
+let host = hosts.first!
 ```
 
 | Tool | Checks | Rule |

@@ -105,10 +105,11 @@ KOTLIN
 cat > "$SWIFT_PROBE" <<'SWIFT'
 import Foundation
 
-// TODO read the URL from the config
+// TODO read the hosts from the config
 struct TriggerProbe {
+    let hosts = ["www.futured.app"]
     // swiftlint:disable:next force_unwrapping
-    let url = URL(string: "https://www.futured.app")!
+    var host: String { hosts.first! }
 }
 SWIFT
 expect_failure "detekt" "ForbiddenComment" 1 sample_gradle :app:detekt
