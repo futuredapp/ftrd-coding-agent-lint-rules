@@ -35,7 +35,7 @@ Every finding fails the build:
 | JDK that runs Gradle | 17 or newer | 17 |
 
 The plugin pins the lint tools, so the project must not declare its own versions of them:
-detekt `2.0.0-alpha.7`, ktlint `1.8.0` through ktlint-gradle `14.2.0`, and the Futured rules at the plugin's version.
+detekt `2.0.0-alpha.8`, ktlint `1.8.0` through ktlint-gradle `14.2.0`, and the Futured rules at the plugin's version.
 It only adds lint tasks and puts nothing on the app's classpath, so the app's own libraries are not affected.
 
 The examples use version `0.2.0`; pick the latest from the [releases](https://github.com/futuredapp/ftrd-coding-agent-lint-rules/releases).
