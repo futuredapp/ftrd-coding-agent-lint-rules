@@ -99,6 +99,23 @@ The plugin sets up:
 - `detektReportMerge` in the root project, which writes `build/reports/detekt/merged.xml`, for example for Danger.
 - `futuredLintSync` and `futuredLintCheck` in the root project, for the team files, see below.
 
+The `futured` detekt rule set:
+
+| Rule | Checks |
+| --- | --- |
+| `UseCaseShape` | A class whose supertype is `UseCase` or `FlowUseCase` ends with `UseCase`, holds no `var` and has no public function besides its overrides |
+| `NoSecretTriggerWord` | Test rule, see [Develop](#develop) |
+
+`UseCaseShape` matches the supertype by name, so it needs no type resolution, and it skips use cases that extend a project base class.
+A project with another naming scheme sets its suffixes in `config/lint-overrides.yml`:
+
+```yaml
+futured:
+  UseCaseShape:
+    # reason: the project names use cases *Case and *FlowCase
+    nameSuffixes: ['UseCase', 'Case']
+```
+
 When a project moves from its own setup to the plugin:
 
 - Remove its detekt and ktlint plugins, their versions and its `detektReportMerge` task.

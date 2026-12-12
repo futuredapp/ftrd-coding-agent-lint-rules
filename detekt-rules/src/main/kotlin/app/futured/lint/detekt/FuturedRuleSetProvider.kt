@@ -16,6 +16,7 @@ class FuturedRuleSetProvider : RuleSetProvider {
         ruleSetId,
         listOf(
             ::NoSecretTriggerWord,
+            ::UseCaseShape,
         ),
     )
 }

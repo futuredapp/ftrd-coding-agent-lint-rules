@@ -88,14 +88,20 @@ expect_failure "SwiftLint" "futured_no_secret_trigger_word" 3 swiftlint_sample
 step "6/6 Strictness: one ordinary warning fails the build"
 rm -f "$KOTLIN_PROBE" "$SWIFT_PROBE"
 # MagicNumber is an ordinary detekt finding. detekt 2 fails the build on any finding.
+# LoginCase breaks the Futured rule UseCaseShape: a use case named without the UseCase suffix.
 cat > "$KOTLIN_PROBE" <<'KOTLIN'
 package app.futured.sample
 
 fun scale(value: Int): Int = value * 4242
+
+interface UseCase<A, T>
+
+class LoginCase : UseCase<Unit, Unit>
 KOTLIN
 # trailing_whitespace is a SwiftLint warning. strict: true makes it fatal.
 printf 'struct TriggerProbe {}  \n' > "$SWIFT_PROBE"
 expect_failure "detekt" "MagicNumber" 1 sample_gradle :app:detekt
+expect_failure "detekt" "UseCaseShape" 1 sample_gradle :app:detekt
 expect_failure "SwiftLint" "trailing_whitespace" 1 swiftlint_sample
 
 printf '\nAll checks passed.\n'

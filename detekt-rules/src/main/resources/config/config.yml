@@ -2,3 +2,10 @@ futured:
   active: true
   NoSecretTriggerWord:
     active: true
+  UseCaseShape:
+    active: true
+    useCaseTypes:
+      - 'UseCase'
+      - 'FlowUseCase'
+    nameSuffixes:
+      - 'UseCase'
