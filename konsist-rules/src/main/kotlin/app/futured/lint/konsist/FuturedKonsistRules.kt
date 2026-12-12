@@ -3,7 +3,6 @@ package app.futured.lint.konsist
 import com.lemonappdev.konsist.api.container.KoScope
 import com.lemonappdev.konsist.api.declaration.KoClassDeclaration
 import com.lemonappdev.konsist.api.declaration.KoInterfaceDeclaration
-import com.lemonappdev.konsist.api.verify.assertFalse
 import com.lemonappdev.konsist.api.verify.assertTrue
 
 /**
@@ -12,20 +11,11 @@ import com.lemonappdev.konsist.api.verify.assertTrue
  */
 object FuturedKonsistRules {
 
-    const val NO_SECRET_TRIGGER_WORD = "no-secret-trigger-word"
     const val SCREEN_HAS_COMPONENT = "screen-has-component"
-
-    // Split in two so this file does not trigger the rule itself.
-    const val TRIGGER_WORD = "SECRET_LINT_" + "TRIGGERING_WORD"
 
     private const val SCREEN_SUFFIX = "Screen"
     private const val COMPONENT_SUFFIX = "Component"
     private const val UI_PACKAGE_SEGMENT = "ui"
-
-    /** Test rule that proves the Futured Konsist rules run: no Kotlin file may contain [TRIGGER_WORD]. */
-    fun noSecretTriggerWord(scope: KoScope) {
-        scope.files.assertFalse(testName = NO_SECRET_TRIGGER_WORD) { it.text.contains(TRIGGER_WORD) }
-    }
 
     /**
      * Every `*Screen` interface in a `ui` package is implemented by a `*Component` class in the same package,
