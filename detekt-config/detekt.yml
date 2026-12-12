@@ -7,6 +7,7 @@
 #
 # Every key that differs from detekt's default says why with `# reason:`.
 # "not recorded" marks values taken from the KMP template without a known reason: add one, or remove the key.
+# https://github.com/futuredapp/ftrd-coding-agent-lint-rules/issues/15
 # Rules that need type resolution don't run yet, because the plugin runs detekt without it:
 # https://github.com/futuredapp/ftrd-coding-agent-lint-rules/issues/10
 
