@@ -5,7 +5,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SAMPLE="$ROOT/sample"
-# Assembled from two parts so this script does not trip the SwiftLint or Konsist rule if they ever scan it.
+# Assembled from two parts so this script does not trip the SwiftLint rule if it ever scans it.
 WORD="SECRET_LINT_""TRIGGERING_WORD"
 KOTLIN_PROBE="$SAMPLE/app/src/main/kotlin/app/futured/sample/TriggerProbe.kt"
 SWIFT_PROBE="$SAMPLE/iosApp/Sources/TriggerProbe.swift"
@@ -78,14 +78,13 @@ SWIFT
 echo "Wrote $KOTLIN_PROBE"
 echo "Wrote $SWIFT_PROBE"
 
-step "5/6 Every tool fails on the word"
-# ktlint and detekt report each of the 3 places. Konsist reports the file once.
+step "5/6 ktlint, detekt and SwiftLint fail on the word"
+# Each reports the 3 places. Konsist has a real rule instead, checked in step 6.
 expect_failure "ktlint" "futured:no-secret-trigger-word" 3 ktlint_sample
 expect_failure "detekt" "NoSecretTriggerWord" 3 sample_gradle :app:detekt
-expect_failure "Konsist" "TriggerProbe.kt" 1 sample_gradle :konsistTest:test
 expect_failure "SwiftLint" "futured_no_secret_trigger_word" 3 swiftlint_sample
 
-step "6/6 Strictness: one ordinary warning fails the build"
+step "6/6 Strictness: one ordinary finding fails the build"
 rm -f "$KOTLIN_PROBE" "$SWIFT_PROBE"
 # MagicNumber is an ordinary detekt finding. detekt 2 fails the build on any finding.
 cat > "$KOTLIN_PROBE" <<'KOTLIN'
@@ -97,5 +96,12 @@ KOTLIN
 printf 'struct TriggerProbe {}  \n' > "$SWIFT_PROBE"
 expect_failure "detekt" "MagicNumber" 1 sample_gradle :app:detekt
 expect_failure "SwiftLint" "trailing_whitespace" 1 swiftlint_sample
+# A screen contract without the Component that implements it breaks the first real Konsist rule.
+cat > "$KOTLIN_PROBE" <<'KOTLIN'
+package app.futured.sample.ui.probe
+
+interface ProbeScreen
+KOTLIN
+expect_failure "Konsist" "screen-has-component" 1 sample_gradle :konsistTest:test
 
 printf '\nAll checks passed.\n'
