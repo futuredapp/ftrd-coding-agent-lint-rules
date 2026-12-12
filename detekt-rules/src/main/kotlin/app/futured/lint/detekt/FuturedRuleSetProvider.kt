@@ -15,7 +15,6 @@ class FuturedRuleSetProvider : RuleSetProvider {
     override fun instance(): RuleSet = RuleSet(
         ruleSetId,
         listOf(
-            ::NoSecretTriggerWord,
             ::UseCaseShape,
         ),
     )

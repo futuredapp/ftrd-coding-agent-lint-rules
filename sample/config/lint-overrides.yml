@@ -1,9 +1,9 @@
 # Project changes to the Futured team detekt config. detekt reads this file after the team config, so keys here win.
-# Say why on each change. Example: switch off a Futured rule that misfires in this project.
+# Say why on each change. Example: the project names its use cases *Case.
 #
 # futured:
-#   NoSecretTriggerWord:
-#     active: false
+#   UseCaseShape:
+#     nameSuffixes: ['UseCase', 'Case']
 #
 complexity:
   active: true

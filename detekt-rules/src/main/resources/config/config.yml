@@ -1,7 +1,5 @@
 futured:
   active: true
-  NoSecretTriggerWord:
-    active: true
   UseCaseShape:
     active: true
     useCaseTypes:

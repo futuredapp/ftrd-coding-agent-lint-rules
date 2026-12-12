@@ -6,7 +6,8 @@ Every Futured Kotlin Multiplatform project uses the same rules and the same conf
 The artifacts are on Maven Central under the group `app.futured.lint`.
 
 **Status:** early. The team configs are complete and strict.
-The Futured custom rules are only a test rule for now, which proves that each tool loads them; real rules come next.
+ktlint, Konsist and SwiftLint have a test rule, which proves that they load the Futured rules.
+The first real rule is the detekt rule `UseCaseShape`; more come next.
 
 ## What it checks
 
@@ -104,7 +105,6 @@ The `futured` detekt rule set:
 | Rule | Checks |
 | --- | --- |
 | `UseCaseShape` | A class whose supertype is `UseCase` or `FlowUseCase` ends with `UseCase`, holds no `var` and has no public function besides its overrides |
-| `NoSecretTriggerWord` | Test rule, see [Develop](#develop) |
 
 `UseCaseShape` matches the supertype by name, so it needs no type resolution, and it skips use cases that extend a project base class.
 A project with another naming scheme sets its suffixes in `config/lint-overrides.yml`:
@@ -337,15 +337,14 @@ It also checks that `swiftlint-config` lands at the Maven path the `parent_confi
 Then it proves three things in `sample/`:
 
 1. The clean sample passes all four tools.
-2. Each tool fails when `SECRET_LINT_TRIGGERING_WORD` appears in a class name, a string or a comment.
-3. One ordinary finding fails detekt and one warning fails SwiftLint.
+2. ktlint, Konsist and SwiftLint fail when `SECRET_LINT_TRIGGERING_WORD` appears in a class name, a string or a comment.
+3. One ordinary finding and one `UseCaseShape` finding fail detekt, and one warning fails SwiftLint.
 
-The word comes from the test rule, which every tool has.
+The word comes from the test rule of these three tools. detekt has a real rule, so it needs none.
 
 | Tool | Rule id |
 | --- | --- |
 | ktlint | `futured:no-secret-trigger-word` |
-| detekt | `futured` > `NoSecretTriggerWord` |
 | Konsist | `no-secret-trigger-word` |
 | SwiftLint | `futured_no_secret_trigger_word` |
 
@@ -367,7 +366,7 @@ Local builds use `0.3.0-SNAPSHOT` from `gradle.properties`.
 ## Not done yet
 
 - A check that a detekt baseline only shrinks.
-- Real rules. The test rule shows where each kind of rule goes.
+- More real rules. detekt has the first one; the test rule shows where each kind of rule goes.
 
 ## License
 

@@ -78,10 +78,9 @@ SWIFT
 echo "Wrote $KOTLIN_PROBE"
 echo "Wrote $SWIFT_PROBE"
 
-step "5/6 Every tool fails on the word"
-# ktlint and detekt report each of the 3 places. Konsist reports the file once.
+step "5/6 ktlint, Konsist and SwiftLint fail on the word"
+# ktlint and SwiftLint report each of the 3 places, Konsist the file once. detekt has a real rule instead, checked in step 6.
 expect_failure "ktlint" "futured:no-secret-trigger-word" 3 ktlint_sample
-expect_failure "detekt" "NoSecretTriggerWord" 3 sample_gradle :app:detekt
 expect_failure "Konsist" "TriggerProbe.kt" 1 sample_gradle :konsistTest:test
 expect_failure "SwiftLint" "futured_no_secret_trigger_word" 3 swiftlint_sample
 
