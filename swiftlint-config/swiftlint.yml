@@ -8,6 +8,7 @@
 
 disabled_rules:
   - line_length
+  - todo # reason: futured_todo_with_ticket replaces it and allows a TODO with its Jira ticket
 opt_in_rules:
   - array_init
   - attributes
@@ -105,9 +106,17 @@ large_tuple:
   error: 4
 
 custom_rules:
-  # Test rule: proves the Futured rules run. Put the word anywhere in Swift code to see it fail.
-  futured_no_secret_trigger_word:
-    name: "No secret trigger word"
-    regex: "SECRET_LINT_TRIGGERING_WORD"
-    message: "Remove SECRET_LINT_TRIGGERING_WORD. It only exists to prove the Futured lint rules run."
+  # A TODO or FIXME names its Jira ticket, so it is tracked and does not stay forever. Matches only in comments.
+  futured_todo_with_ticket:
+    name: "TODO with its Jira ticket"
+    regex: '\b(TODO|FIXME)\b(?!\([A-Z][A-Z0-9]+-[0-9]+\):)'
+    match_kinds: [comment, comment.mark, comment.url, doccomment, doccomment.field]
+    message: "A TODO or FIXME needs its Jira ticket. Fix: write `TODO(KMP-123): …`, create the ticket first if there is none, or fix the code now and delete the comment."
+    severity: error
+  # A disabled rule says why, so a reviewer can judge it and the next person knows when to remove it.
+  # Accepts `// reason: …` on the line directly above the command, or `reason:` after the command on the same line.
+  futured_disable_with_reason:
+    name: "swiftlint:disable with a reason"
+    regex: '(?<!//[ \t]{0,10}reason:[^\n]{0,500}\n[ \t]{0,100})//[ \t]*swiftlint:disable(?![^\n]*reason:)'
+    message: "A swiftlint:disable needs a reason. Fix: fix the finding and delete the command, or write `// reason: …` on the line above it."
     severity: error

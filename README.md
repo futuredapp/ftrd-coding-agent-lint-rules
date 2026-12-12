@@ -6,8 +6,9 @@ Every Futured Kotlin Multiplatform project uses the same rules and the same conf
 The artifacts are on Maven Central under the group `app.futured.lint`.
 
 **Status:** early. The team configs are complete and strict.
-ktlint and SwiftLint have a test rule, which proves that they load the Futured rules.
-The first real rules are the detekt rule `UseCaseShape` and the Konsist rule `screen-has-component`; more come next.
+ktlint has a test rule, which proves that it loads the Futured rules.
+The first real rules are the detekt rules `UseCaseShape` and `SuppressWithReason`, the Konsist rule `screen-has-component`
+and the SwiftLint rules `futured_todo_with_ticket` and `futured_disable_with_reason`; more come next.
 
 ## What it checks
 
@@ -210,15 +211,48 @@ Each tool has one project file for overrides. Never change the team part itself.
 4. For old findings, use a baseline instead, see [Adopt it in an existing project](#adopt-it-in-an-existing-project).
    A baseline keeps the rule on for new code, an override turns it off everywhere.
 
-The build does not check overrides, so review each one in the pull request.
+The build does not check overrides in the project files, so review each one in the pull request.
 A coding agent can switch a rule off to make its build pass, too.
+In the code the build checks that a suppression has a reason, see [Suppressions and TODOs in the code](#suppressions-and-todos-in-the-code).
 
-| Tool | Project file | One place in the code |
+| Tool | Project file | One place in the code, with `// reason: …` on the line above |
 | --- | --- | --- |
 | ktlint | `.editorconfig`, below the team block | `@Suppress("ktlint:standard:max-line-length")` |
 | detekt | `config/lint-overrides.yml` | `@Suppress("MagicNumber")` |
 | Konsist | `ArchitectureTest` | `@Suppress("konsist.screen-has-component")` |
 | SwiftLint | `iosApp/.swiftlint.yml`, below `strict: true` | `// swiftlint:disable:next force_unwrapping` |
+
+### Suppressions and TODOs in the code
+
+A suppression in the code says why: `// reason: …` on the line directly above it, or at the end of its line.
+A TODO or FIXME names its Jira ticket: `TODO(KMP-123): …`.
+Without a ticket, create one before you merge, or fix the code now and delete the comment.
+A reason is for code that stays as it is; a TODO is for code that changes later.
+
+```kotlin
+// reason: HTTP status codes come from the API as plain ints
+@Suppress("MagicNumber")
+fun isRedirect(code: Int) = code in 300..399
+
+// TODO(KMP-123): drop the mapper once the API returns enums
+```
+
+```swift
+// reason: the URL is a constant, so it always parses
+// swiftlint:disable:next force_unwrapping
+let homepage = URL(string: "https://www.futured.app")!
+```
+
+| Tool | Checks | Rule |
+| --- | --- | --- |
+| detekt | Every `@Suppress` and `@SuppressWarnings` has a reason, for detekt, ktlint, Konsist and the compiler alike | `futured` › `SuppressWithReason` |
+| detekt | Every TODO and FIXME in a comment has its ticket | `style` › `ForbiddenComment` in the team config |
+| SwiftLint | Every `swiftlint:disable` has a reason | `futured_disable_with_reason` |
+| SwiftLint | Every TODO and FIXME in a comment has its ticket | `futured_todo_with_ticket`, which replaces SwiftLint's `todo` |
+
+The ticket is the Jira key in capitals, a dash and the number, followed by a colon.
+The build checks the form only: it can't tell whether the ticket exists or the reason is good, so review both in the pull request.
+The words TODO and FIXME in capitals count anywhere in a comment, so write "to-do" in prose.
 
 ### ktlint
 
@@ -309,6 +343,8 @@ An existing project will have findings on day one. Accept the existing ones and 
    and run `swiftlint lint --baseline swiftlint-baseline.json` in the Xcode build phase and in CI.
 4. Konsist has no baseline. Fix the findings, or narrow `scope` or switch the test off, see [Konsist overrides](#konsist).
 
+TODOs without a ticket and suppressions without a reason are findings too, so the baselines take the existing ones.
+
 A baseline may only shrink: fix the findings in it over time, and never regenerate it to make a new finding pass.
 
 ## Update to a new version
@@ -343,17 +379,14 @@ It also checks that `swiftlint-config` lands at the Maven path the `parent_confi
 Then it proves three things in `sample/`:
 
 1. The clean sample passes all four tools.
-2. ktlint and SwiftLint fail when `SECRET_LINT_TRIGGERING_WORD` appears in a class name, a string or a comment.
-3. One ordinary finding and one `UseCaseShape` finding fail detekt, one warning fails SwiftLint, and a `*Screen` without its `*Component` fails Konsist.
+2. ktlint fails when `SECRET_LINT_TRIGGERING_WORD` appears in a class name, a string or a comment.
+   The word comes from the ktlint test rule `futured:no-secret-trigger-word`. The other tools have real rules, so they need none.
+3. One finding of each kind fails its tool:
+   an ordinary finding, a `UseCaseShape` finding, a TODO without its ticket and a suppression without its reason fail detekt;
+   a warning, a TODO without its ticket and a `swiftlint:disable` without its reason fail SwiftLint;
+   and a `*Screen` without its `*Component` fails Konsist.
 
-The word comes from the test rule of these two tools. detekt and Konsist have real rules, so they need none.
-
-| Tool | Rule id |
-| --- | --- |
-| ktlint | `futured:no-secret-trigger-word` |
-| SwiftLint | `futured_no_secret_trigger_word` |
-
-To try it by hand, put the word anywhere in `sample/` and run `./gradlew -p sample check` or `swiftlint lint` in `sample/iosApp`.
+To try it by hand, put the word anywhere in `sample/` and run `./gradlew -p sample check`, or add a bare TODO to `sample/iosApp` and run `swiftlint lint` there.
 
 ## Add a rule
 
@@ -405,7 +438,7 @@ Local builds use `0.3.0-SNAPSHOT` from `gradle.properties`.
 ## Not done yet
 
 - A check that a detekt baseline only shrinks.
-- More real rules. detekt and Konsist have the first ones; the test rule shows where each kind of rule goes.
+- More real rules. detekt, Konsist and SwiftLint have the first ones; the ktlint test rule shows where a ktlint rule goes.
 
 ## License
 

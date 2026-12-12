@@ -37,6 +37,15 @@ naming:
 
 style:
   active: true
+  ForbiddenComment:
+    active: true
+    # reason: a TODO or FIXME names its Jira ticket, `TODO(KMP-123): …`, so it is tracked and does not stay forever.
+    # The value is a regex. This list replaces detekt's default list, so it keeps STOPSHIP.
+    comments:
+      - reason: 'A TODO or FIXME needs its Jira ticket. Fix: write `TODO(KMP-123): …`, create the ticket first if there is none, or fix the code now and delete the comment.'
+        value: '\b(TODO|FIXME)\b(?!\([A-Z][A-Z0-9]+-[0-9]+\):)'
+      - reason: 'STOPSHIP marks code that must not ship. Fix the problem and delete the comment.'
+        value: 'STOPSHIP'
   UnusedPrivateProperty:
     active: true
     # Needs type resolution, see the note at the top.
