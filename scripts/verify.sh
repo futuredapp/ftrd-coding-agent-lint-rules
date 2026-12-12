@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Proves end to end that every Futured lint rule runs in a consuming project (sample/).
+# Proves end to end that a consuming project (sample/) runs each tool with the team config and the Futured rules.
+# It needs one Futured rule per tool, not every rule: each rule has its own unit test.
 # Exit code 0 means every check passed. Needs JDK 17+ and swiftlint on PATH.
 set -euo pipefail
 

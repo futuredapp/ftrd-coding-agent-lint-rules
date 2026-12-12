@@ -340,6 +340,40 @@ The word comes from the test rule of these three tools. Konsist has a real rule,
 
 To try it by hand, put the word anywhere in `sample/` and run `./gradlew -p sample check` or `swiftlint lint` in `sample/iosApp`.
 
+## Add a rule
+
+Each tool has one place for its rules:
+
+| Tool | Write the rule | Register it | Test it |
+| --- | --- | --- | --- |
+| detekt | A `Rule` class in `detekt-rules/src/main/kotlin/app/futured/lint/detekt/` | `FuturedRuleSetProvider`, and `active: true` with its options in `detekt-rules/src/main/resources/config/config.yml` | `dev.detekt.test.lint` in `detekt-rules/src/test/` |
+| ktlint | A `Rule` class with the id `futured:<rule>` in `ktlint-rules/src/main/kotlin/app/futured/lint/ktlint/` | `FuturedRuleSetProvider` | `assertThatRule` from `ktlint-test` in `ktlint-rules/src/test/` |
+| Konsist | A function in `FuturedKonsistRules` that asserts with `testName` set to the rule id | An `open` test method in `FuturedArchitectureTests` | A test that runs the function on files in a temporary directory, in `konsist-rules/src/test/` |
+| SwiftLint | A regex rule `futured_<rule>` under `custom_rules` in `swiftlint-config/swiftlint.yml` | Nothing else | `scripts/verify.sh` |
+
+1. Write the message for the person or the agent who only reads the build output: what is wrong, why it matters and how to fix it.
+2. Test both sides: code the rule reports and code it must leave alone.
+3. Give every option a team default and show the override in [Override the team config](#override-the-team-config) when a project is likely to need it.
+4. Add the rule to the tables in this README.
+5. Run `scripts/verify.sh`.
+
+`scripts/verify.sh` does not grow with every rule.
+It proves the wiring: that a consuming project runs each tool with the team config and that a Futured rule loads and fails the build.
+One rule per tool is enough for that, so a new rule needs only its unit test.
+Change the script only when a tool gets its first real rule, which replaces the test rule there, or when the wiring changes.
+
+## Change the team config
+
+The team config is `detekt-config/detekt.yml`, `config/.editorconfig` and `swiftlint-config/swiftlint.yml`.
+Change it like code:
+
+1. Open a pull request here.
+   Write `# reason:` next to every key that differs from the tool's default, so the next person knows why it is there.
+2. A release ships the change.
+   Say in the release notes which rule got stricter or looser.
+3. Each project takes the change when it moves to that version, see [Update to a new version](#update-to-a-new-version).
+   A stricter rule can fail its build: fix the findings, or record them in the baseline.
+
 ## Release
 
 1. Merge to `main` through a pull request; the `verify` check must pass.
