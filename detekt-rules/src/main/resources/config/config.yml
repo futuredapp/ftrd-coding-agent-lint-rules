@@ -1,4 +1,9 @@
 futured:
   active: true
-  NoSecretTriggerWord:
+  UseCaseShape:
     active: true
+    useCaseTypes:
+      - 'UseCase'
+      - 'FlowUseCase'
+    nameSuffixes:
+      - 'UseCase'

@@ -6,8 +6,8 @@ Every Futured Kotlin Multiplatform project uses the same rules and the same conf
 The artifacts are on Maven Central under the group `app.futured.lint`.
 
 **Status:** early. The team configs are complete and strict.
-ktlint, detekt and SwiftLint have a test rule, which proves that they load the Futured rules.
-The first real rule is the Konsist rule `screen-has-component`; more come next.
+ktlint and SwiftLint have a test rule, which proves that they load the Futured rules.
+The first real rules are the detekt rule `UseCaseShape` and the Konsist rule `screen-has-component`; more come next.
 
 ## What it checks
 
@@ -99,6 +99,22 @@ The plugin sets up:
 - A detekt baseline per module, when its file exists, see [Adopt it in an existing project](#adopt-it-in-an-existing-project).
 - `detektReportMerge` in the root project, which writes `build/reports/detekt/merged.xml`, for example for Danger.
 - `futuredLintSync` and `futuredLintCheck` in the root project, for the team files, see below.
+
+The `futured` detekt rule set:
+
+| Rule | Checks |
+| --- | --- |
+| `UseCaseShape` | A class whose supertype is `UseCase` or `FlowUseCase` ends with `UseCase`, holds no `var` and has no public function besides its overrides |
+
+`UseCaseShape` matches the supertype by name, so it needs no type resolution, and it skips use cases that extend a project base class.
+A project with another naming scheme sets its suffixes in `config/lint-overrides.yml`:
+
+```yaml
+futured:
+  UseCaseShape:
+    # reason: the project names use cases *Case and *FlowCase
+    nameSuffixes: ['UseCase', 'Case']
+```
 
 When a project moves from its own setup to the plugin:
 
@@ -327,15 +343,14 @@ It also checks that `swiftlint-config` lands at the Maven path the `parent_confi
 Then it proves three things in `sample/`:
 
 1. The clean sample passes all four tools.
-2. ktlint, detekt and SwiftLint fail when `SECRET_LINT_TRIGGERING_WORD` appears in a class name, a string or a comment.
-3. One ordinary finding fails detekt, one warning fails SwiftLint, and a `*Screen` without its `*Component` fails Konsist.
+2. ktlint and SwiftLint fail when `SECRET_LINT_TRIGGERING_WORD` appears in a class name, a string or a comment.
+3. One ordinary finding and one `UseCaseShape` finding fail detekt, one warning fails SwiftLint, and a `*Screen` without its `*Component` fails Konsist.
 
-The word comes from the test rule of these three tools. Konsist has a real rule, so it needs none.
+The word comes from the test rule of these two tools. detekt and Konsist have real rules, so they need none.
 
 | Tool | Rule id |
 | --- | --- |
 | ktlint | `futured:no-secret-trigger-word` |
-| detekt | `futured` > `NoSecretTriggerWord` |
 | SwiftLint | `futured_no_secret_trigger_word` |
 
 To try it by hand, put the word anywhere in `sample/` and run `./gradlew -p sample check` or `swiftlint lint` in `sample/iosApp`.
@@ -390,7 +405,7 @@ Local builds use `0.3.0-SNAPSHOT` from `gradle.properties`.
 ## Not done yet
 
 - A check that a detekt baseline only shrinks.
-- More real rules. Konsist has the first one; the test rule shows where each kind of rule goes.
+- More real rules. detekt and Konsist have the first ones; the test rule shows where each kind of rule goes.
 
 ## License
 

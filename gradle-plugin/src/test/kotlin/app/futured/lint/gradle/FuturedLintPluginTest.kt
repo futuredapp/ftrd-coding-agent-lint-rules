@@ -21,13 +21,13 @@ class FuturedLintPluginTest {
     @ParameterizedTest
     @ValueSource(strings = [OLDEST_GRADLE, CURRENT_GRADLE])
     fun `detekt and ktlint fail on a Futured rule and detekt writes the merged report`(gradleVersion: String) {
-        writeProject(source = TRIGGER_SOURCE)
+        writeProject(source = "$USE_CASE_SOURCE\n\n$TRIGGER_SOURCE")
 
         val detekt = runner(gradleVersion, "detekt").buildAndFail()
         runner(gradleVersion, "ktlintCheck").buildAndFail()
 
-        assertThat(detekt.output).contains("NoSecretTriggerWord")
-        assertThat(projectDir.resolve("build/reports/detekt/merged.xml").readText()).contains("NoSecretTriggerWord")
+        assertThat(detekt.output).contains("UseCaseShape")
+        assertThat(projectDir.resolve("build/reports/detekt/merged.xml").readText()).contains("UseCaseShape")
         // ktlint-gradle writes the findings to its report, not to the build output.
         assertThat(projectDir.resolve(KTLINT_REPORT).readText()).contains("futured:no-secret-trigger-word")
     }
@@ -42,13 +42,13 @@ class FuturedLintPluginTest {
 
     @Test
     fun `the project override file changes the team config`() {
-        writeProject(source = TRIGGER_SOURCE)
+        writeProject(source = USE_CASE_SOURCE)
         write(
             "config/lint-overrides.yml",
             """
             futured:
-              NoSecretTriggerWord:
-                active: false
+              UseCaseShape:
+                nameSuffixes: ['UseCase', 'Case']
             """.trimIndent(),
         )
 
@@ -57,13 +57,13 @@ class FuturedLintPluginTest {
 
     @Test
     fun `a baseline written by detektBaseline hides the existing findings`() {
-        writeProject(source = TRIGGER_SOURCE)
+        writeProject(source = USE_CASE_SOURCE)
 
         runner(CURRENT_GRADLE, "detektBaseline").build()
         runner(CURRENT_GRADLE, "detekt").build()
 
         assertThat(projectDir.resolve("config/detekt-baseline/$PROJECT_NAME.xml").readText())
-            .contains("NoSecretTriggerWord")
+            .contains("UseCaseShape")
     }
 
     @Test
@@ -178,9 +178,17 @@ class FuturedLintPluginTest {
         const val PROJECT_NAME = "sample"
         const val KTLINT_REPORT = "build/reports/ktlint/ktlintMainSourceSetCheck/ktlintMainSourceSetCheck.txt"
 
-        // Split in two so this file does not trigger the rules itself.
+        // Split in two so this file does not trigger the ktlint test rule itself.
         const val TRIGGER_WORD = "SECRET_LINT_" + "TRIGGERING_WORD"
         const val CLEAN_SOURCE = "fun main() = Unit"
+
+        // LoginCase breaks the Futured detekt rule UseCaseShape: a use case named without the UseCase suffix.
+        val USE_CASE_SOURCE = """
+            interface UseCase<A, T>
+
+            class LoginCase : UseCase<Unit, Unit>
+        """.trimIndent()
+
         val TRIGGER_SOURCE = """
             fun main() {
                 val text = "$TRIGGER_WORD"
