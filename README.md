@@ -6,8 +6,8 @@ Every Futured Kotlin Multiplatform project uses the same rules and the same conf
 The artifacts are on Maven Central under the group `app.futured.lint`.
 
 **Status:** early. The team configs are complete and strict.
-ktlint, Konsist and SwiftLint have a test rule, which proves that they load the Futured rules.
-The first real rule is the detekt rule `UseCaseShape`; more come next.
+ktlint and SwiftLint have a test rule, which proves that they load the Futured rules.
+The first real rules are the detekt rule `UseCaseShape` and the Konsist rule `screen-has-component`; more come next.
 
 ## What it checks
 
@@ -36,7 +36,7 @@ Every finding fails the build:
 | JDK that runs Gradle | 17 or newer | 17 |
 
 The plugin pins the lint tools, so the project must not declare its own versions of them:
-detekt `2.0.0-alpha.7`, ktlint `1.8.0` through ktlint-gradle `14.2.0`, and the Futured rules at the plugin's version.
+detekt `2.0.0-alpha.8`, ktlint `1.8.0` through ktlint-gradle `14.2.0`, and the Futured rules at the plugin's version.
 It only adds lint tasks and puts nothing on the app's classpath, so the app's own libraries are not affected.
 
 The examples use version `0.2.0`; pick the latest from the [releases](https://github.com/futuredapp/ftrd-coding-agent-lint-rules/releases).
@@ -149,6 +149,12 @@ class ArchitectureTest : FuturedArchitectureTests()
 `konsist-rules` brings Konsist `1.0.0-beta.1` and JUnit `5.13.4` into the test module.
 See `sample/konsistTest/build.gradle.kts` for the test task setup.
 
+The test class inherits every Futured rule, so a new rule reaches the project with the next version bump:
+
+| Rule id | Checks |
+| --- | --- |
+| `screen-has-component` | Every `*Screen` interface in a `ui` package is implemented by a `*Component` class in the same package, as in the KMP template |
+
 ### 4. SwiftLint
 
 `iosApp/.swiftlint.yml` loads the team config from Maven Central, with the version in the URL.
@@ -211,7 +217,7 @@ A coding agent can switch a rule off to make its build pass, too.
 | --- | --- | --- |
 | ktlint | `.editorconfig`, below the team block | `@Suppress("ktlint:standard:max-line-length")` |
 | detekt | `config/lint-overrides.yml` | `@Suppress("MagicNumber")` |
-| Konsist | `ArchitectureTest` | `@Suppress("konsist.no-secret-trigger-word")` |
+| Konsist | `ArchitectureTest` | `@Suppress("konsist.screen-has-component")` |
 | SwiftLint | `iosApp/.swiftlint.yml`, below `strict: true` | `// swiftlint:disable:next force_unwrapping` |
 
 ### ktlint
@@ -262,7 +268,7 @@ class ArchitectureTest : FuturedArchitectureTests() {
     // Switch one test off.
     @Test
     @Disabled("reason: …")
-    override fun noSecretTriggerWord() = Unit
+    override fun screenHasComponent() = Unit
 
     // Add a rule only this project has.
     @Test
@@ -337,18 +343,51 @@ It also checks that `swiftlint-config` lands at the Maven path the `parent_confi
 Then it proves three things in `sample/`:
 
 1. The clean sample passes all four tools.
-2. ktlint, Konsist and SwiftLint fail when `SECRET_LINT_TRIGGERING_WORD` appears in a class name, a string or a comment.
-3. One ordinary finding and one `UseCaseShape` finding fail detekt, and one warning fails SwiftLint.
+2. ktlint and SwiftLint fail when `SECRET_LINT_TRIGGERING_WORD` appears in a class name, a string or a comment.
+3. One ordinary finding and one `UseCaseShape` finding fail detekt, one warning fails SwiftLint, and a `*Screen` without its `*Component` fails Konsist.
 
-The word comes from the test rule of these three tools. detekt has a real rule, so it needs none.
+The word comes from the test rule of these two tools. detekt and Konsist have real rules, so they need none.
 
 | Tool | Rule id |
 | --- | --- |
 | ktlint | `futured:no-secret-trigger-word` |
-| Konsist | `no-secret-trigger-word` |
 | SwiftLint | `futured_no_secret_trigger_word` |
 
 To try it by hand, put the word anywhere in `sample/` and run `./gradlew -p sample check` or `swiftlint lint` in `sample/iosApp`.
+
+## Add a rule
+
+Each tool has one place for its rules:
+
+| Tool | Write the rule | Register it | Test it |
+| --- | --- | --- | --- |
+| detekt | A `Rule` class in `detekt-rules/src/main/kotlin/app/futured/lint/detekt/` | `FuturedRuleSetProvider`, and `active: true` with its options in `detekt-rules/src/main/resources/config/config.yml` | `dev.detekt.test.lint` in `detekt-rules/src/test/` |
+| ktlint | A `Rule` class with the id `futured:<rule>` in `ktlint-rules/src/main/kotlin/app/futured/lint/ktlint/` | `FuturedRuleSetProvider` | `assertThatRule` from `ktlint-test` in `ktlint-rules/src/test/` |
+| Konsist | A function in `FuturedKonsistRules` that asserts with `testName` set to the rule id | An `open` test method in `FuturedArchitectureTests` | A test that runs the function on files in a temporary directory, in `konsist-rules/src/test/` |
+| SwiftLint | A regex rule `futured_<rule>` under `custom_rules` in `swiftlint-config/swiftlint.yml` | Nothing else | `scripts/verify.sh` |
+
+1. Write the message for the person or the agent who only reads the build output: what is wrong, why it matters and how to fix it.
+2. Test both sides: code the rule reports and code it must leave alone.
+3. Give every option a team default and show the override in [Override the team config](#override-the-team-config) when a project is likely to need it.
+4. Add the rule to the tables in this README.
+5. Run `scripts/verify.sh`.
+
+`scripts/verify.sh` does not grow with every rule.
+It proves the wiring: that a consuming project runs each tool with the team config and that a Futured rule loads and fails the build.
+One rule per tool is enough for that, so a new rule needs only its unit test.
+Change the script only when a tool gets its first real rule, which replaces the test rule there, or when the wiring changes.
+
+## Change the team config
+
+The team config is `detekt-config/detekt.yml`, `config/.editorconfig` and `swiftlint-config/swiftlint.yml`.
+Change it like code:
+
+1. Open a pull request here.
+   Write `# reason:` next to every key that differs from the tool's default, so the next person knows why it is there.
+2. A release ships the change.
+   Say in the release notes which rule got stricter or looser.
+3. Each project takes the change when it moves to that version, see [Update to a new version](#update-to-a-new-version).
+   A stricter rule can fail its build: fix the findings, or record them in the baseline.
 
 ## Release
 
@@ -366,7 +405,7 @@ Local builds use `0.3.0-SNAPSHOT` from `gradle.properties`.
 ## Not done yet
 
 - A check that a detekt baseline only shrinks.
-- More real rules. detekt has the first one; the test rule shows where each kind of rule goes.
+- More real rules. detekt and Konsist have the first ones; the test rule shows where each kind of rule goes.
 
 ## License
 
