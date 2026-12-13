@@ -36,11 +36,13 @@ including the list for a project that moves from its own setup.
 - The plugin replaces the project's detekt and ktlint plugins, their versions, their config blocks and its report merge task. Remove them all.
 - Move each change the project made in `config/detekt.yml` to `config/lint-overrides.yml`, with a `# reason:` comment, and delete `config/detekt.yml`.
   Keep only changes against the [team config](../detekt-config/detekt.yml): a key with the team's value is no override.
-  detekt 2 renamed some keys and dropped `build.maxIssues`; the plugin fails on an unknown key and says which.
+  detekt 2 renamed some keys and dropped `build.maxIssues`; detekt fails on a key it doesn't know and names it.
+- Add the Konsist test module and run it from `lintCheck`, as in [Konsist](../README.md#3-konsist).
+  The plugin fails every lint task while no module runs Konsist, so it comes in now; its findings wait for step 5.
 - In `lintCheck`, the detekt plugin id is `dev.detekt`, see [Every lint tool runs](../README.md#every-lint-tool-runs).
 - Run `./gradlew futuredLintSync`. It writes the team block into `.editorconfig`. Keep the project's own sections below the block.
 
-Green: `./gradlew help` passes. Expect `ktlintCheck` and `detekt` to fail until steps 3 and 4.
+Green: `./gradlew futuredLintCheck` passes. Expect `ktlintCheck`, `detekt` and Konsist to report findings until steps 3 to 5.
 
 ## 3. ktlint
 
@@ -58,8 +60,7 @@ Green: `./gradlew detekt` passes.
 
 ## 5. Konsist
 
-Add the test module and run it from `lintCheck`, as in [Konsist](../README.md#3-konsist).
-Konsist has no baseline, so each finding is fixed in the code or recorded with its reason, see [Override the team config](../README.md#override-the-team-config).
+Run `./gradlew :konsistTest:test`. Konsist has no baseline, so each finding is fixed in the code or recorded with its reason, see [Override the team config](../README.md#override-the-team-config).
 Fix a finding when the fix is local, such as a rename or a moved file.
 **Stop and ask** before a fix that changes the architecture, and before you switch a whole rule off.
 

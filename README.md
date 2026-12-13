@@ -433,6 +433,8 @@ Copy every key of the team block you want to keep: above, leaving out `max_lengt
 
 ## Adopt it in an existing project
 
+A coding agent can do the whole move, from the survey to the pull request, with [docs/adopt.md](docs/adopt.md).
+
 An existing project will have findings on day one. Accept the existing ones and fail only on new ones:
 
 1. ktlint: run `./gradlew ktlintFormat` once, in its own pull request, and fix by hand what it cannot.
