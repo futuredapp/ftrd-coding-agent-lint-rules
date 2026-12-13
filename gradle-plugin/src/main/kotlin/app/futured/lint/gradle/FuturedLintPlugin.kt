@@ -21,7 +21,8 @@ import java.util.Properties
  *
  * A project changes the team detekt config only in `config/lint-overrides.yml`, which detekt reads after it.
  * ktlint reads its config from the project's `.editorconfig`, and SwiftLint loads the team config by URL from
- * `iosApp/.swiftlint.yml`. `futuredLintSync` writes both for the plugin version, and `futuredLintCheck`
+ * `iosApp/.swiftlint.yml`. `iosApp/swiftlint.sh` runs the SwiftLint release that config is made for.
+ * `futuredLintSync` writes them for the plugin version, and `futuredLintCheck`
  * fails `check`, `detekt` and `ktlintCheck` while they differ from it.
  */
 class FuturedLintPlugin : Plugin<Project> {
@@ -59,17 +60,21 @@ class FuturedLintPlugin : Plugin<Project> {
         val root = rootProject
         if (CHECK_TASK_NAME !in root.tasks.names) {
             val teamEditorconfig = loadResource("team.editorconfig")
+            val teamSwiftlintScript = loadResource("team-swiftlint.sh")
             val configure = { task: FuturedLintTeamFilesTask ->
                 task.editorconfig.set(root.layout.projectDirectory.file(EditorconfigBlock.PATH))
                 task.swiftlintConfig.set(root.layout.projectDirectory.file(SwiftlintConfig.PATH))
+                task.swiftlintScript.set(root.layout.projectDirectory.file(SwiftlintScript.PATH))
                 task.teamEditorconfig.set(teamEditorconfig)
+                task.teamSwiftlintScript.set(teamSwiftlintScript)
                 task.lintGroup.set(versions.group)
                 task.lintVersion.set(versions.version)
             }
             root.tasks.register(SYNC_TASK_NAME, FuturedLintSyncTask::class.java) { task ->
                 configure(task)
                 task.group = "formatting"
-                task.description = "Writes the Futured team files for this plugin version: .editorconfig and the SwiftLint URL."
+                task.description =
+                    "Writes the Futured team files for this plugin version: .editorconfig, iosApp/swiftlint.sh and the SwiftLint URL."
             }
             root.tasks.register(CHECK_TASK_NAME, FuturedLintCheckTask::class.java) { task ->
                 configure(task)

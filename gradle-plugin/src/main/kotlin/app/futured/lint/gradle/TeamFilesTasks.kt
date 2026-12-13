@@ -22,9 +22,17 @@ abstract class FuturedLintTeamFilesTask : DefaultTask() {
     @get:Internal
     abstract val swiftlintConfig: RegularFileProperty
 
+    /** The project's `iosApp/swiftlint.sh`. Needed only when the project has `iosApp/.swiftlint.yml`. */
+    @get:Internal
+    abstract val swiftlintScript: RegularFileProperty
+
     /** The team ktlint block, which the plugin carries for its version. */
     @get:Input
     abstract val teamEditorconfig: Property<String>
+
+    /** The script that runs the pinned SwiftLint, which the plugin carries for its version. */
+    @get:Input
+    abstract val teamSwiftlintScript: Property<String>
 
     /** The Maven group of the plugin and the team config artifacts. */
     @get:Input
@@ -50,6 +58,9 @@ abstract class FuturedLintCheckTask : FuturedLintTeamFilesTask() {
         val swiftlintText = swiftlintConfig.get().asFile.textOrNull()
         val swiftlintProblems = swiftlintText?.let(swiftlint()::problems).orEmpty()
         problems += swiftlintProblems
+        if (swiftlintText != null) {
+            SwiftlintScript.problem(swiftlintScript.get().asFile.textOrNull(), teamSwiftlintScript.get())?.let(problems::add)
+        }
         if (problems.isEmpty()) return
 
         val sync = "run ./gradlew $SYNC_TASK_NAME and commit the changes."
@@ -60,13 +71,16 @@ abstract class FuturedLintCheckTask : FuturedLintTeamFilesTask() {
         }
         throw GradleException(
             "The Futured team files don't match app.futured.lint ${lintVersion.get()}: ${problems.joinToString("; ")}. " +
-                "Why: the team rules in .editorconfig and .swiftlint.yml must be the plugin's, " +
-                "so Kotlin and Swift run the same release of the rules. $fix",
+                "Why: the team rules in .editorconfig and .swiftlint.yml and the SwiftLint version in swiftlint.sh " +
+                "must be the plugin's, so Kotlin and Swift run the same release of the rules. $fix",
         )
     }
 }
 
-/** Writes the team block into `.editorconfig` and the plugin version into the SwiftLint config URL. */
+/**
+ * Writes the team block into `.editorconfig`, and for an iOS app `iosApp/swiftlint.sh`
+ * and the plugin version into the SwiftLint config URL.
+ */
 @DisableCachingByDefault(because = "Writes files in the project's source tree")
 abstract class FuturedLintSyncTask : FuturedLintTeamFilesTask() {
 
@@ -78,6 +92,10 @@ abstract class FuturedLintSyncTask : FuturedLintTeamFilesTask() {
 
         val swiftlintFile = swiftlintConfig.get().asFile
         val swiftlintText = swiftlintFile.textOrNull() ?: return
+        val scriptFile = swiftlintScript.get().asFile
+        scriptFile.writeText(teamSwiftlintScript.get())
+        scriptFile.setExecutable(true)
+        logger.lifecycle("Updated ${SwiftlintScript.PATH}")
         if (!swiftlint().canSync(swiftlintText)) {
             throw GradleException(
                 "$SYNC_TASK_NAME updated ${EditorconfigBlock.PATH}, but can't update ${SwiftlintConfig.PATH}: " +

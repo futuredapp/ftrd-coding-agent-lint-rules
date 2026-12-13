@@ -6,6 +6,10 @@
 # Published to Maven Central as app.futured.lint:swiftlint-config:<version>@yml.
 # The project's .swiftlint.yml loads it by URL with `parent_config:` and overrides below that line.
 
+# The project runs SwiftLint through iosApp/swiftlint.sh, which downloads this version (see swiftlint.sh here).
+# Another version can report differently, so SwiftLint then fails with "configuration specified version".
+swiftlint_version: 0.65.1
+
 disabled_rules:
   - line_length
 opt_in_rules:

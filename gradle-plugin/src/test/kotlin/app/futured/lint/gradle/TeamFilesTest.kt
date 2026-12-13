@@ -87,6 +87,16 @@ class TeamFilesTest {
         assertThat(config.problems(lines(STRICT))).containsExactly("iosApp/.swiftlint.yml has no parent_config")
     }
 
+    @Test
+    fun `a missing or edited SwiftLint script is a problem`() {
+        val team = lines("#!/bin/sh", "VERSION=\"0.65.1\"")
+
+        assertThat(SwiftlintScript.problem(team, team)).isNull()
+        assertThat(SwiftlintScript.problem(null, team)).isEqualTo("iosApp/swiftlint.sh is missing")
+        assertThat(SwiftlintScript.problem(team.replace("0.65.1", "0.66.0"), team))
+            .isEqualTo("iosApp/swiftlint.sh differs from this plugin version")
+    }
+
     private fun swiftlint(url: String) = lines("parent_config: $url", "# reason", STRICT, "", "disabled_rules:", "  - todo")
 
     private companion object {

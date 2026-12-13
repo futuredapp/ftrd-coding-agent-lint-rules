@@ -51,9 +51,10 @@ gradlePlugin {
 }
 
 // The plugin adds the rule artifacts at its own version and pins ktlint, so it carries those versions inside.
-// It also carries the team .editorconfig block, which futuredLintSync writes into the project.
+// It also carries the team .editorconfig block and swiftlint.sh, which futuredLintSync writes into the project.
 val generateVersions by tasks.registering {
     val teamEditorconfig = rootProject.layout.projectDirectory.file("config/.editorconfig")
+    val teamSwiftlintScript = rootProject.layout.projectDirectory.file("swiftlint-config/swiftlint.sh")
     val outputDir = layout.buildDirectory.dir("generated/futured-lint-versions")
     val values = mapOf(
         "group" to project.group.toString(),
@@ -62,6 +63,7 @@ val generateVersions by tasks.registering {
     )
     inputs.properties(values)
     inputs.file(teamEditorconfig)
+    inputs.file(teamSwiftlintScript)
     outputs.dir(outputDir)
     doLast {
         val dir = outputDir.get().dir("app/futured/lint/gradle").asFile
@@ -69,6 +71,7 @@ val generateVersions by tasks.registering {
         dir.resolve("versions.properties")
             .writeText(values.entries.joinToString("\n", postfix = "\n") { "${it.key}=${it.value}" })
         teamEditorconfig.asFile.copyTo(dir.resolve("team.editorconfig"), overwrite = true)
+        teamSwiftlintScript.asFile.copyTo(dir.resolve("team-swiftlint.sh"), overwrite = true)
     }
 }
 sourceSets.main {
@@ -86,6 +89,7 @@ tasks.test {
     )
     systemProperty("futuredLint.version", project.version.toString())
     systemProperty("futuredLint.teamEditorconfig", rootProject.file("config/.editorconfig").path)
+    systemProperty("futuredLint.teamSwiftlintScript", rootProject.file("swiftlint-config/swiftlint.sh").path)
 }
 
 mavenPublishing {
