@@ -120,6 +120,8 @@ futured:
 When a project moves from its own setup to the plugin:
 
 - Remove its detekt and ktlint plugins, their versions and its `detektReportMerge` task.
+- In a `lintCheck` task that picks modules by plugin id, as the template's `LintCheckTask` does, change `io.gitlab.arturbosch.detekt` to `dev.detekt`.
+  Until then `lintCheck` skips detekt, and the plugin fails it, see [Every lint tool runs](#every-lint-tool-runs).
 - Move its changes from `config/detekt.yml` to `config/lint-overrides.yml`, see [Override the team config](#override-the-team-config), and delete `config/detekt.yml`.
 - Run `./gradlew futuredLintSync` and move `iosApp/.swiftlint.yml` to the team config, see [SwiftLint](#4-swiftlint).
 
@@ -138,6 +140,18 @@ The plugin carries both for its version:
   The error says how to fix it.
 
 A project without `iosApp/.swiftlint.yml` has only the `.editorconfig` part.
+
+#### Every lint tool runs
+
+A deleted line in `lintCheck`, or an old plugin id in it, would leave the build green with a tool skipped.
+So the plugin checks the tasks a build runs before the first one starts:
+
+- Whenever `futuredLintCheck` runs, a module must depend on `konsist-rules`, see [Konsist](#3-konsist).
+- When `lintCheck` runs, it must include `detekt` and `ktlintCheck` of every module with the plugin and `test` of the Konsist module.
+- A task left out on purpose with `-x`, as in `./gradlew lintCheck -x detekt`, is not required.
+
+The error names the skipped tasks and how to add them.
+`sample/build.gradle.kts` has a complete `lintCheck`.
 
 ### 3. Konsist
 
