@@ -23,6 +23,7 @@ import java.util.Properties
  * ktlint reads its config from the project's `.editorconfig`, and SwiftLint loads the team config by URL from
  * `iosApp/.swiftlint.yml`. `futuredLintSync` writes both for the plugin version, and `futuredLintCheck`
  * fails `check`, `detekt` and `ktlintCheck` while they differ from it.
+ * The build also fails while it runs no Konsist rules, or while `lintCheck` skips a lint tool, see [LintGate].
  */
 class FuturedLintPlugin : Plugin<Project> {
 
@@ -76,9 +77,35 @@ class FuturedLintPlugin : Plugin<Project> {
                 task.group = "verification"
                 task.description = "Fails while the Futured team files differ from this plugin version."
             }
+            root.failWhenLintToolIsSkipped(versions)
         }
         val checkTask = root.tasks.named(CHECK_TASK_NAME)
         tasks.matching { it.name in GATED_TASKS }.configureEach { it.dependsOn(checkTask) }
+    }
+
+    /**
+     * Fails the build, before any task runs, while a lint run leaves out a tool, see [LintGate].
+     * It reads the task graph once it is ready. With the configuration cache, a build that reuses the cache
+     * skips this, but any change to a build script, and so to `lintCheck`, invalidates the cache first.
+     */
+    private fun Project.failWhenLintToolIsSkipped(versions: FuturedLintVersions) {
+        val root = this
+        gradle.taskGraph.whenReady { graph ->
+            val problems = LintGate.problems(
+                tasksToRun = graph.allTasks.mapTo(mutableSetOf()) { it.path },
+                excluded = gradle.startParameter.excludedTaskNames,
+                // By id, because each module may load the plugin in a classloader of its own.
+                lintModules = root.allprojects.filter { it.plugins.hasPlugin(PLUGIN_ID) }.map { it.path },
+                konsistModules = root.allprojects.filter { it.declaresKonsistRules(versions.group) }.map { it.path },
+                group = versions.group,
+                version = versions.version,
+            )
+            if (problems.isNotEmpty()) throw GradleException(problems.joinToString("\n"))
+        }
+    }
+
+    private fun Project.declaresKonsistRules(group: String): Boolean = configurations.any { configuration ->
+        configuration.dependencies.any { it.group == group && it.name == LintGate.KONSIST_ARTIFACT }
     }
 
     private fun Project.configureDetekt(versions: FuturedLintVersions) {
@@ -183,6 +210,7 @@ class FuturedLintPlugin : Plugin<Project> {
     }
 
     private companion object {
+        const val PLUGIN_ID = "app.futured.lint"
         val GATED_TASKS = setOf("check", "detekt", "ktlintCheck")
         const val LEGACY_DETEKT_PLUGIN_ID = "io.gitlab.arturbosch.detekt"
         const val REPORT_MERGE_TASK = "detektReportMerge"

@@ -115,6 +115,47 @@ class FuturedLintPluginTest {
     }
 
     @Test
+    fun `a project without a Konsist module fails the lint tasks but can still sync`() {
+        writeProject(source = CLEAN_SOURCE, konsistModule = false)
+
+        val detekt = runner(CURRENT_GRADLE, "detekt").buildAndFail()
+        runner(CURRENT_GRADLE, "futuredLintSync").build()
+
+        assertThat(detekt.output).contains(
+            "No module runs the Futured Konsist rules",
+            "Fix: add a JVM test module that depends on app.futured.lint:konsist-rules:$version",
+        )
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = [OLDEST_GRADLE, CURRENT_GRADLE])
+    fun `lintCheck fails while it skips a lint tool, also with the configuration cache`(gradleVersion: String) {
+        writeProject(source = CLEAN_SOURCE, lintCheckDependsOn = """"detekt", "ktlintCheck"""")
+
+        val withoutKonsist = runner(gradleVersion, "lintCheck", CONFIGURATION_CACHE).buildAndFail()
+        writeProject(source = CLEAN_SOURCE, lintCheckDependsOn = """"detekt", "ktlintCheck", ":konsistTest:test"""")
+        runner(gradleVersion, "lintCheck", CONFIGURATION_CACHE).build()
+        val reused = runner(gradleVersion, "lintCheck", CONFIGURATION_CACHE).build()
+        // Changing the script invalidates the cache, so the check runs again.
+        writeProject(source = CLEAN_SOURCE, lintCheckDependsOn = """"ktlintCheck", ":konsistTest:test"""")
+        val withoutDetekt = runner(gradleVersion, "lintCheck", CONFIGURATION_CACHE).buildAndFail()
+
+        assertThat(withoutKonsist.output).contains(
+            "./gradlew lintCheck skips :konsistTest:test.",
+            """dependsOn(":konsistTest:test")""",
+        )
+        assertThat(reused.output).contains("Reusing configuration cache")
+        assertThat(withoutDetekt.output).contains("./gradlew lintCheck skips :detekt.", "`dev.detekt`")
+    }
+
+    @Test
+    fun `a lint tool left out with -x is not required in lintCheck`() {
+        writeProject(source = CLEAN_SOURCE, lintCheckDependsOn = """"ktlintCheck", ":konsistTest:test"""")
+
+        runner(CURRENT_GRADLE, "lintCheck", "-x", "detekt").build()
+    }
+
+    @Test
     fun `an old project detekt config fails with a fix`() {
         writeProject(source = CLEAN_SOURCE)
         write(
@@ -130,7 +171,17 @@ class FuturedLintPluginTest {
         assertThat(result.output).contains("Fix: move the project's changes to config/lint-overrides.yml")
     }
 
-    private fun writeProject(source: String, pluginsBefore: String = "") {
+    /**
+     * A one-module project with the plugin. [konsistModule] adds `:konsistTest`, which declares konsist-rules:
+     * the plugin requires such a module, and it has no test class, so its tests don't run.
+     * [lintCheckDependsOn] adds the template's `lintCheck` task with these dependencies.
+     */
+    private fun writeProject(
+        source: String,
+        pluginsBefore: String = "",
+        konsistModule: Boolean = true,
+        lintCheckDependsOn: String? = null,
+    ) {
         write(
             "settings.gradle.kts",
             """
@@ -148,13 +199,37 @@ class FuturedLintPluginTest {
                 }
             }
             rootProject.name = "$PROJECT_NAME"
-            """.trimIndent(),
+            ${if (konsistModule) """include(":konsistTest")""" else ""}
+            """.trimIndent().trimEnd(),
         )
+        if (konsistModule) {
+            write(
+                "konsistTest/build.gradle.kts",
+                """
+                plugins {
+                    kotlin("jvm")
+                }
+
+                dependencies {
+                    testImplementation("app.futured.lint:konsist-rules:$version")
+                }
+                """.trimIndent(),
+            )
+        }
         // ktlint checks this script too, so it has no blank line when there is no extra plugin.
         val plugins = listOf("""kotlin("jvm") version "$OLDEST_KOTLIN"""", pluginsBefore, """id("app.futured.lint") version "$version"""")
             .filter { it.isNotEmpty() }
             .joinToString(separator = "\n", prefix = "plugins {\n", postfix = "\n}") { "    $it" }
-        write("build.gradle.kts", plugins)
+        val lintCheck = lintCheckDependsOn?.let {
+            """
+
+
+            tasks.register("lintCheck") {
+                dependsOn($it)
+            }
+            """.trimIndent()
+        }.orEmpty()
+        write("build.gradle.kts", plugins + lintCheck)
         write(".editorconfig", EditorconfigBlock.sync(null, File(teamEditorconfig).readText()).trimEnd())
         write("src/main/kotlin/Main.kt", source)
     }
@@ -176,6 +251,7 @@ class FuturedLintPluginTest {
         const val CURRENT_GRADLE = "9.3.1"
         const val OLDEST_KOTLIN = "2.2.21"
         const val PROJECT_NAME = "sample"
+        const val CONFIGURATION_CACHE = "--configuration-cache"
         const val KTLINT_REPORT = "build/reports/ktlint/ktlintMainSourceSetCheck/ktlintMainSourceSetCheck.txt"
 
         // Split in two so this file does not trigger the ktlint test rule itself.

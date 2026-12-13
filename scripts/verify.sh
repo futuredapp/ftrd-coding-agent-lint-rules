@@ -65,7 +65,7 @@ step "2/6 Sync the team .editorconfig into the sample"
 sample_gradle --quiet futuredLintSync
 
 step "3/6 Clean sample passes every tool"
-sample_gradle --quiet --rerun-tasks check || fail "clean sample failed Gradle check"
+sample_gradle --quiet --rerun-tasks check lintCheck || fail "clean sample failed Gradle check or lintCheck"
 swiftlint_sample || fail "clean sample failed SwiftLint"
 echo "OK: ktlint, detekt, Konsist and SwiftLint pass"
 
