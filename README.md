@@ -184,6 +184,8 @@ so this one module checks every other module, `commonMain` and `iosMain` include
 
    tasks.test {
        useJUnitPlatform()
+       // Konsist holds the whole codebase in memory, which outgrows the 512 MB default in a large project.
+       maxHeapSize = "1g"
        // Konsist reads the source files of the other modules. Declare them, or the test stays UP-TO-DATE after they change.
        inputs.files(
            fileTree(rootDir) {
@@ -208,8 +210,16 @@ so this one module checks every other module, `commonMain` and `iosMain` include
    class ArchitectureTest : FuturedArchitectureTests()
    ```
 
-4. Run `./gradlew :konsistTest:test`. `./gradlew check` runs it too.
-   A CI that runs other tasks, such as `lintCheck`, needs `:konsistTest:test` added, or Konsist never runs there.
+4. Run it with the other lint tools. In a project with the template's `lintCheck` task, add to the root `build.gradle.kts`:
+
+   ```kotlin
+   tasks.named("lintCheck") {
+       dependsOn(":konsistTest:test")
+   }
+   ```
+
+   `./gradlew lintCheck` and the CI that runs it then run Konsist too.
+   On its own, it runs with `./gradlew :konsistTest:test`, and `./gradlew check` runs it as well.
 
 A failed rule fails the test.
 The message names the rule id, says how to fix it and lists each declaration that breaks it, with its file and line:
