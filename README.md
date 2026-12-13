@@ -171,6 +171,11 @@ strict: true
 The version must be the plugin version: `futuredLintSync` writes it and `futuredLintCheck` fails while it differs.
 A published version never changes, so a project gets new rules only when it bumps the plugin.
 
+The team config is tested with SwiftLint 0.65.1, the version this repository's CI runs.
+The project runs the SwiftLint each developer has from Homebrew, and another version can report differently:
+a fixed rule can find new problems in unchanged code, or make a `swiftlint:disable` superfluous, which `strict: true` turns into an error.
+When your result differs from a colleague's or from CI, compare `swiftlint version` first.
+
 SwiftLint downloads the file on the first run and caches it in `iosApp/.swiftlint/RemoteConfigCache`, which it adds to `.gitignore` by itself.
 When a later download fails, it uses the cache and prints a warning.
 Without network and without a cache, or with a version that does not exist, it falls back to its default config and drops `strict: true`, so the run passes.
@@ -337,6 +342,10 @@ scripts/verify.sh
 ```
 
 The script needs JDK 17 and `swiftlint` on `PATH`, and takes about 1 minute.
+CI pins SwiftLint in `.github/actions/setup-swiftlint/action.yml`, because a new SwiftLint can report differently.
+The script warns when the `swiftlint` on your `PATH` is another version.
+To move CI to a new SwiftLint, change the version and the checksum there, the `digest` of `portable_swiftlint.zip` in the release,
+and the tested version in [SwiftLint](#4-swiftlint).
 It builds and tests the rules and the plugin, publishes them to Maven Local and runs `futuredLintSync` in `sample/`.
 It also checks that `swiftlint-config` lands at the Maven path the `parent_config` URL names.
 `sample/iosApp/.swiftlint.yml` loads the team SwiftLint config straight from `swiftlint-config/`, so the run tests the current version.

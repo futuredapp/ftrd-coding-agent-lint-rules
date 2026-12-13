@@ -34,8 +34,7 @@ jobs:
           distribution: temurin
           java-version: "17"
       - uses: gradle/actions/setup-gradle@v4
-      - name: Install SwiftLint
-        run: command -v swiftlint || brew install swiftlint
+      - uses: ./.github/actions/setup-swiftlint
       - name: Build rules and prove every rule fires in sample/
         run: scripts/verify.sh
       - name: Publish to Maven Central

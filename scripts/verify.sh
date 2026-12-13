@@ -44,6 +44,14 @@ expect_failure() {
   echo "OK: $label reported '$pattern' $hits times"
 }
 
+# CI installs the SwiftLint pinned in this action. Another version can report differently, so say when they differ.
+PINNED_SWIFTLINT="$(sed -n '/^  version:/,/default:/s/.*default: "\(.*\)"/\1/p' "$ROOT/.github/actions/setup-swiftlint/action.yml")"
+LOCAL_SWIFTLINT="$(swiftlint version)"
+echo "SwiftLint $LOCAL_SWIFTLINT"
+if [[ "$LOCAL_SWIFTLINT" != "$PINNED_SWIFTLINT" ]]; then
+  echo "WARNING: CI uses SwiftLint $PINNED_SWIFTLINT, see .github/actions/setup-swiftlint/action.yml. Results can differ."
+fi
+
 step "1/6 Build, test and publish the rules to Maven Local"
 "$ROOT/gradlew" -p "$ROOT" --console=plain --quiet build publishToMavenLocal
 # Projects load the SwiftLint config by URL, so the published file must sit at the Maven path the URL names.
