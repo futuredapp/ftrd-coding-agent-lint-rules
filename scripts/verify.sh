@@ -6,7 +6,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SAMPLE="$ROOT/sample"
-# Assembled from two parts so this script does not trip the SwiftLint rule if it ever scans it.
+# Assembled from two parts so this script does not trip the ktlint test rule if it ever scans it.
 WORD="SECRET_LINT_""TRIGGERING_WORD"
 KOTLIN_PROBE="$SAMPLE/app/src/main/kotlin/app/futured/sample/TriggerProbe.kt"
 SWIFT_PROBE="$SAMPLE/iosApp/Sources/TriggerProbe.swift"
@@ -78,21 +78,13 @@ class ${WORD}Holder {
     val text = "$WORD"
 }
 KOTLIN
-cat > "$SWIFT_PROBE" <<SWIFT
-// $WORD in a comment
-struct ${WORD}Holder {
-    let text = "$WORD"
-}
-SWIFT
 echo "Wrote $KOTLIN_PROBE"
-echo "Wrote $SWIFT_PROBE"
 
-step "5/6 ktlint and SwiftLint fail on the word"
-# Each reports the 3 places. detekt and Konsist have real rules instead, checked in step 6.
+step "5/6 ktlint fails on the word"
+# It reports the 3 places. detekt, Konsist and SwiftLint have real rules instead, checked in step 6.
 expect_failure "ktlint" "futured:no-secret-trigger-word" 3 ktlint_sample
-expect_failure "SwiftLint" "futured_no_secret_trigger_word" 3 swiftlint_sample
 
-step "6/6 Strictness: one ordinary finding fails the build"
+step "6/6 Strictness: one finding of each kind fails the build"
 rm -f "$KOTLIN_PROBE" "$SWIFT_PROBE"
 # MagicNumber is an ordinary detekt finding. detekt 2 fails the build on any finding.
 # LoginCase breaks the Futured rule UseCaseShape: a use case named without the UseCase suffix.
@@ -110,6 +102,29 @@ printf 'struct TriggerProbe {}  \n' > "$SWIFT_PROBE"
 expect_failure "detekt" "MagicNumber" 1 sample_gradle :app:detekt
 expect_failure "detekt" "UseCaseShape" 1 sample_gradle :app:detekt
 expect_failure "SwiftLint" "trailing_whitespace" 1 swiftlint_sample
+# A TODO without its Jira ticket and a suppression without its reason. The clean sample has both with them.
+cat > "$KOTLIN_PROBE" <<'KOTLIN'
+package app.futured.sample
+
+// TODO read the factor from the config
+@Suppress("MagicNumber")
+fun scale(value: Int): Int = value * 4242
+KOTLIN
+cat > "$SWIFT_PROBE" <<'SWIFT'
+import Foundation
+
+// TODO read the hosts from the config
+struct TriggerProbe {
+    let hosts = ["www.futured.app"]
+    // swiftlint:disable:next force_unwrapping
+    var host: String { hosts.first! }
+}
+SWIFT
+expect_failure "detekt" "ForbiddenComment" 1 sample_gradle :app:detekt
+expect_failure "detekt" "SuppressWithReason" 1 sample_gradle :app:detekt
+expect_failure "SwiftLint" "futured_todo_with_ticket" 1 swiftlint_sample
+expect_failure "SwiftLint" "futured_disable_with_reason" 1 swiftlint_sample
+rm -f "$SWIFT_PROBE"
 # A screen contract without the Component that implements it breaks the first real Konsist rule.
 cat > "$KOTLIN_PROBE" <<'KOTLIN'
 package app.futured.sample.ui.probe
