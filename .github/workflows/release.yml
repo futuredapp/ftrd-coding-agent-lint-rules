@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   release:
-    # macOS runs both the Gradle tools and SwiftLint, which verify.sh downloads.
+    # macOS runs both the Gradle tools and SwiftLint.
     runs-on: macos-15
     timeout-minutes: 30
     permissions:
@@ -34,6 +34,7 @@ jobs:
           distribution: temurin
           java-version: "17"
       - uses: gradle/actions/setup-gradle@v4
+      - uses: ./.github/actions/setup-swiftlint
       - name: Build rules and prove every rule fires in sample/
         run: scripts/verify.sh
       - name: Publish to Maven Central

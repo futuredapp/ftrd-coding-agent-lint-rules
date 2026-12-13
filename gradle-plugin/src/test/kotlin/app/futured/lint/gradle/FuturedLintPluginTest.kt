@@ -88,8 +88,6 @@ class FuturedLintPluginTest {
 
         assertThat(failed.output).contains(".editorconfig has no Futured block", "Fix: run ./gradlew futuredLintSync")
         assertThat(projectDir.resolve(".editorconfig").readText()).startsWith(EditorconfigBlock.BEGIN)
-        // Without iosApp/.swiftlint.yml the project has no iOS app, so it gets no SwiftLint script.
-        assertThat(projectDir.resolve(SwiftlintScript.PATH)).doesNotExist()
     }
 
     @Test
@@ -108,19 +106,12 @@ class FuturedLintPluginTest {
     }
 
     @Test
-    fun `an iOS app that loads the team SwiftLint config passes once futuredLintSync writes swiftlint sh`() {
+    fun `an iOS app that loads the team SwiftLint config passes`() {
         writeProject(source = CLEAN_SOURCE)
         // A snapshot plugin is not on Maven Central, so any parent_config passes, see SwiftlintConfig.
         write("iosApp/.swiftlint.yml", "parent_config: ../swiftlint-config/swiftlint.yml\nstrict: true")
 
-        val failed = runner(CURRENT_GRADLE, "check").buildAndFail()
-        runner(CURRENT_GRADLE, "futuredLintSync").build()
         runner(CURRENT_GRADLE, "check").build()
-
-        assertThat(failed.output).contains("iosApp/swiftlint.sh is missing", "Fix: run ./gradlew futuredLintSync")
-        val script = projectDir.resolve(SwiftlintScript.PATH)
-        assertThat(script).hasContent(File(teamSwiftlintScript).readText())
-        assertThat(script.canExecute()).isTrue()
     }
 
     @Test
@@ -207,6 +198,5 @@ class FuturedLintPluginTest {
 
         val version: String = System.getProperty("futuredLint.version")
         val teamEditorconfig: String = System.getProperty("futuredLint.teamEditorconfig")
-        val teamSwiftlintScript: String = System.getProperty("futuredLint.teamSwiftlintScript")
     }
 }

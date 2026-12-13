@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # Proves end to end that a consuming project (sample/) runs each tool with the team config and the Futured rules.
 # It needs one Futured rule per tool, not every rule: each rule has its own unit test.
-# Exit code 0 means every check passed. Needs JDK 17+.
-# SwiftLint runs through sample/iosApp/swiftlint.sh, which downloads the release the team config pins, as in a project.
+# Exit code 0 means every check passed. Needs JDK 17+ and swiftlint on PATH.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -17,7 +16,7 @@ trap 'rm -f "$KOTLIN_PROBE" "$SWIFT_PROBE" "$LOG"' EXIT
 step() { printf '\n==> %s\n' "$1"; }
 fail() { printf 'FAIL: %s\n' "$1" >&2; exit 1; }
 sample_gradle() { "$ROOT/gradlew" -p "$SAMPLE" --console=plain "$@"; }
-swiftlint_sample() { "$SAMPLE/iosApp/swiftlint.sh" lint --quiet; }
+swiftlint_sample() { (cd "$SAMPLE/iosApp" && swiftlint lint --quiet); }
 # ktlint-gradle writes findings to a report file, not to the console, so print the report after the run.
 KTLINT_REPORT="$SAMPLE/app/build/reports/ktlint/ktlintMainSourceSetCheck/ktlintMainSourceSetCheck.txt"
 ktlint_sample() {
@@ -45,6 +44,14 @@ expect_failure() {
   echo "OK: $label reported '$pattern' $hits times"
 }
 
+# CI installs the SwiftLint pinned in this action. Another version can report differently, so say when they differ.
+PINNED_SWIFTLINT="$(sed -n '/^  version:/,/default:/s/.*default: "\(.*\)"/\1/p' "$ROOT/.github/actions/setup-swiftlint/action.yml")"
+LOCAL_SWIFTLINT="$(swiftlint version)"
+echo "SwiftLint $LOCAL_SWIFTLINT"
+if [[ "$LOCAL_SWIFTLINT" != "$PINNED_SWIFTLINT" ]]; then
+  echo "WARNING: CI uses SwiftLint $PINNED_SWIFTLINT, see .github/actions/setup-swiftlint/action.yml. Results can differ."
+fi
+
 step "1/6 Build, test and publish the rules to Maven Local"
 "$ROOT/gradlew" -p "$ROOT" --console=plain --quiet build publishToMavenLocal
 # Projects load the SwiftLint config by URL, so the published file must sit at the Maven path the URL names.
@@ -54,7 +61,7 @@ cmp -s "$ROOT/swiftlint-config/swiftlint.yml" "$PUBLISHED_SWIFTLINT" \
   || fail "$PUBLISHED_SWIFTLINT is missing or differs from swiftlint-config/swiftlint.yml"
 echo "OK: swiftlint-config is published as $(basename "$PUBLISHED_SWIFTLINT")"
 
-step "2/6 Sync the team .editorconfig and swiftlint.sh into the sample"
+step "2/6 Sync the team .editorconfig into the sample"
 sample_gradle --quiet futuredLintSync
 
 step "3/6 Clean sample passes every tool"

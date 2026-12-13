@@ -101,18 +101,3 @@ internal class SwiftlintConfig(
         private val STRICT = Regex("""^\s*strict:\s*true\s*(#.*)?$""", RegexOption.MULTILINE)
     }
 }
-
-/**
- * The project's `iosApp/swiftlint.sh`, which runs the SwiftLint release the team config is made for.
- * The plugin writes the whole file, so it must equal the plugin's copy.
- */
-internal object SwiftlintScript {
-    const val PATH = "iosApp/swiftlint.sh"
-
-    /** Null when the project's script is the plugin's, otherwise the reason. */
-    fun problem(current: String?, team: String): String? = when (current) {
-        null -> "$PATH is missing"
-        team -> null
-        else -> "$PATH differs from this plugin version"
-    }
-}

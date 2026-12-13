@@ -120,21 +120,19 @@ When a project moves from its own setup to the plugin:
 
 - Remove its detekt and ktlint plugins, their versions and its `detektReportMerge` task.
 - Move its changes from `config/detekt.yml` to `config/lint-overrides.yml`, see [Override the team config](#override-the-team-config), and delete `config/detekt.yml`.
-- Move `iosApp/.swiftlint.yml` to the team config, run `./gradlew futuredLintSync` and run SwiftLint through `iosApp/swiftlint.sh`, see [SwiftLint](#4-swiftlint).
+- Run `./gradlew futuredLintSync` and move `iosApp/.swiftlint.yml` to the team config, see [SwiftLint](#4-swiftlint).
 
 The plugin stops the build with the fix while a module still applies detekt 1 (`io.gitlab.arturbosch.detekt`) or while `config/detekt.yml` exists.
 
 #### Team files
 
-Three team files live in the project's repository, because the IDE and Xcode read them from there:
-the ktlint block in `.editorconfig`, the SwiftLint config URL in `iosApp/.swiftlint.yml`
-and `iosApp/swiftlint.sh`, which runs the SwiftLint version the team config is made for.
-The plugin carries them for its version:
+Two team files live in the project's repository, because the IDE and Xcode read them from there:
+the ktlint block in `.editorconfig` and the SwiftLint config URL in `iosApp/.swiftlint.yml`.
+The plugin carries both for its version:
 
-- `./gradlew futuredLintSync` writes the team block into `.editorconfig` between marker lines,
-  writes `iosApp/swiftlint.sh` and the plugin version into the SwiftLint URL.
+- `./gradlew futuredLintSync` writes the team block into `.editorconfig` between marker lines and the plugin version into the SwiftLint URL.
 - `futuredLintCheck` runs before `check`, `detekt` and `ktlintCheck`.
-  It fails while the block or the script differs from the plugin's, while the SwiftLint URL has another version,
+  It fails while the block differs from the plugin's, while the SwiftLint URL has another version,
   or while `iosApp/.swiftlint.yml` does not load the team config with `strict: true`.
   The error says how to fix it.
 
@@ -173,30 +171,38 @@ strict: true
 The version must be the plugin version: `futuredLintSync` writes it and `futuredLintCheck` fails while it differs.
 A published version never changes, so a project gets new rules only when it bumps the plugin.
 
+The team config is tested with SwiftLint 0.65.1, the version this repository's CI runs.
+The project runs the SwiftLint each developer has from Homebrew, and another version can report differently:
+a fixed rule can find new problems in unchanged code, or make a `swiftlint:disable` superfluous, which `strict: true` turns into an error.
+When your result differs from a colleague's or from CI, compare `swiftlint version` first.
+
 SwiftLint downloads the file on the first run and caches it in `iosApp/.swiftlint/RemoteConfigCache`, which it adds to `.gitignore` by itself.
 When a later download fails, it uses the cache and prints a warning.
 Without network and without a cache, or with a version that does not exist, it falls back to its default config and drops `strict: true`, so the run passes.
-
-Run SwiftLint through `iosApp/swiftlint.sh`, which `futuredLintSync` writes, never through `swiftlint` from Homebrew:
-
-- It runs the SwiftLint version the team config is made for.
-  The first run downloads it to `~/Library/Caches/app.futured.lint` and checks its SHA-256, so nobody installs SwiftLint.
-  A new SwiftLint can report differently, so one version makes Xcode, the terminal and CI report the same findings.
-- It fails when SwiftLint falls back to its default config. SwiftLint has no option to fail instead.
-- Arguments go to `swiftlint`, the default is `lint`. For example `iosApp/swiftlint.sh lint --fix`.
-
-The team config sets `swiftlint_version`, so any other SwiftLint, for example from Homebrew, fails with
-`Currently running SwiftLint X but configuration specified version Y`.
-A new plugin version can bring a new SwiftLint: `futuredLintSync` updates the script with the URL.
-
-The Xcode Run Script build phase runs it, in Xcode and in CI through `xcodebuild`.
-The target needs `ENABLE_USER_SCRIPT_SANDBOXING = NO`, because the script downloads SwiftLint and reads the whole `iosApp` folder:
+SwiftLint has no option to fail instead, so the Run Script build phase checks its output.
+It runs in Xcode and in CI through `xcodebuild`:
 
 ```sh
-"$SRCROOT/swiftlint.sh"
-```
+if test -d "/opt/homebrew/bin/"; then
+  PATH="/opt/homebrew/bin/:${PATH}"
+fi
+export PATH
 
-`$SRCROOT` is the folder of the Xcode project. When it is not `iosApp`, use the path to `iosApp/swiftlint.sh` from there.
+if ! which swiftlint >/dev/null; then
+  echo "error: SwiftLint not installed, run: brew install swiftlint"
+  exit 1
+fi
+
+# SwiftLint passes everything with its default config when it cannot load the Futured config.
+output="$(swiftlint lint 2>&1)"
+status=$?
+echo "$output"
+if echo "$output" | grep -q "Falling back to default configuration"; then
+  echo "error: SwiftLint could not load the Futured config. Check the parent_config URL in .swiftlint.yml and the network."
+  exit 1
+fi
+exit $status
+```
 
 ## Override the team config
 
@@ -304,8 +310,8 @@ An existing project will have findings on day one. Accept the existing ones and 
 2. detekt: run `./gradlew detektBaseline`.
    It writes `config/detekt-baseline/<module>.xml` for each module, for example `shared-ui.xml` for `:shared:ui`.
    Commit the files. From then on, findings listed there are ignored and any new finding fails the build.
-3. SwiftLint: run `iosApp/swiftlint.sh lint --write-baseline swiftlint-baseline.json` once, commit `iosApp/swiftlint-baseline.json`,
-   and change the Xcode Run Script to `"$SRCROOT/swiftlint.sh" lint --baseline swiftlint-baseline.json`.
+3. SwiftLint 0.55 or newer: run `swiftlint lint --write-baseline swiftlint-baseline.json` once in `iosApp`, commit the file,
+   and run `swiftlint lint --baseline swiftlint-baseline.json` in the Xcode build phase and in CI.
 4. Konsist has no baseline. Fix the findings, or narrow `scope` or switch the test off, see [Konsist overrides](#konsist).
 
 A baseline may only shrink: fix the findings in it over time, and never regenerate it to make a new finding pass.
@@ -313,7 +319,7 @@ A baseline may only shrink: fix the findings in it over time, and never regenera
 ## Update to a new version
 
 1. Bump `futuredLint` in `gradle/libs.versions.toml`. This updates the plugin, detekt, ktlint and every rule.
-2. Run `./gradlew futuredLintSync`. It updates the team block in `.editorconfig`, `iosApp/swiftlint.sh` and the version in the SwiftLint URL.
+2. Run `./gradlew futuredLintSync`. It updates the team block in `.editorconfig` and the version in the SwiftLint URL.
 3. Commit everything in one pull request. Until step 2 runs, `futuredLintCheck` fails the build.
 
 ## Develop
@@ -327,7 +333,6 @@ A baseline may only shrink: fix the findings in it over time, and never regenera
 | `konsist-rules/` | `app.futured.lint:konsist-rules` | `FuturedArchitectureTests` base class |
 | `config/.editorconfig` | inside the plugin, written by `./gradlew futuredLintSync` | Team ktlint config |
 | `swiftlint-config/swiftlint.yml` | `app.futured.lint:swiftlint-config@yml` | Team SwiftLint config with the `futured_*` custom rules |
-| `swiftlint-config/swiftlint.sh` | inside the plugin, written by `./gradlew futuredLintSync` as `iosApp/swiftlint.sh` | Runs the pinned SwiftLint |
 | `sample/` | not published | A consuming project used by `scripts/verify.sh` |
 
 Run the checks with:
@@ -336,10 +341,11 @@ Run the checks with:
 scripts/verify.sh
 ```
 
-The script needs JDK 17 and takes about 1 minute.
-It runs SwiftLint through `sample/iosApp/swiftlint.sh`, as a project does, so on your machine and in CI it is the pinned version.
-To move to a new SwiftLint, change `VERSION` and `SHA256` in `swiftlint-config/swiftlint.sh` and `swiftlint_version` in `swiftlint-config/swiftlint.yml`.
-The checksum is the `digest` of `portable_swiftlint.zip` in the GitHub release.
+The script needs JDK 17 and `swiftlint` on `PATH`, and takes about 1 minute.
+CI pins SwiftLint in `.github/actions/setup-swiftlint/action.yml`, because a new SwiftLint can report differently.
+The script warns when the `swiftlint` on your `PATH` is another version.
+To move CI to a new SwiftLint, change the version and the checksum there, the `digest` of `portable_swiftlint.zip` in the release,
+and the tested version in [SwiftLint](#4-swiftlint).
 It builds and tests the rules and the plugin, publishes them to Maven Local and runs `futuredLintSync` in `sample/`.
 It also checks that `swiftlint-config` lands at the Maven path the `parent_config` URL names.
 `sample/iosApp/.swiftlint.yml` loads the team SwiftLint config straight from `swiftlint-config/`, so the run tests the current version.
@@ -356,7 +362,7 @@ The word comes from the test rule of these two tools. detekt and Konsist have re
 | ktlint | `futured:no-secret-trigger-word` |
 | SwiftLint | `futured_no_secret_trigger_word` |
 
-To try it by hand, put the word anywhere in `sample/` and run `./gradlew -p sample check` or `sample/iosApp/swiftlint.sh`.
+To try it by hand, put the word anywhere in `sample/` and run `./gradlew -p sample check` or `swiftlint lint` in `sample/iosApp`.
 
 ## Add a rule
 
