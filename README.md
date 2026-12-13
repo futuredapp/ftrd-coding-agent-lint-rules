@@ -16,7 +16,7 @@ and the SwiftLint rules `futured_todo_with_ticket` and `futured_disable_with_rea
 | --- | --- | --- |
 | ktlint | Kotlin formatting | Gradle plugin `app.futured.lint`, config in `.editorconfig` |
 | detekt | Kotlin code smells, complexity and likely bugs | Gradle plugin `app.futured.lint`, team `detekt.yml` |
-| Konsist | Architecture rules across the whole codebase, as JUnit tests | Library `konsist-rules` in a test module |
+| Konsist | Architecture rules that need several files at once, as JUnit tests | Library `konsist-rules` in a test module |
 | SwiftLint | Swift formatting and code smells | `iosApp/.swiftlint.yml` loads the team config by URL |
 
 Every finding fails the build:
@@ -141,14 +141,86 @@ A project without `iosApp/.swiftlint.yml` has only the `.editorconfig` part.
 
 ### 3. Konsist
 
-Add a JVM test module, depend on `app.futured.lint:konsist-rules:0.2.0` and extend the base class:
+The Gradle plugin does not run Konsist.
+Konsist rules are JUnit tests, and a project runs them in a JVM test module of its own.
+The test reads the `.kt` files of the whole repository as source text, without compiling them,
+so this one module checks every other module, `commonMain` and `iosMain` included.
+`sample/konsistTest/` is the whole setup.
 
-```kotlin
-class ArchitectureTest : FuturedArchitectureTests()
+1. Add the library and JUnit to the version catalog:
+
+   ```toml
+   # gradle/libs.versions.toml
+   [versions]
+   futuredLint = "0.2.0"
+   junit = "5.13.4"
+
+   [libraries]
+   futured-lint-konsistRules = { module = "app.futured.lint:konsist-rules", version.ref = "futuredLint" }
+   junit-bom = { module = "org.junit:junit-bom", version.ref = "junit" }
+   junit-jupiter = { module = "org.junit.jupiter:junit-jupiter" }
+   junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher" }
+   ```
+
+   `konsist-rules` brings Konsist `1.0.0-beta.1` and the JUnit API with it.
+
+2. Add the module to `settings.gradle.kts` with `include(":konsistTest")` and create `konsistTest/build.gradle.kts`:
+
+   ```kotlin
+   plugins {
+       kotlin("jvm")
+   }
+
+   kotlin {
+       jvmToolchain(17)
+   }
+
+   dependencies {
+       testImplementation(libs.futured.lint.konsistRules)
+       testImplementation(platform(libs.junit.bom))
+       testImplementation(libs.junit.jupiter)
+       testRuntimeOnly(libs.junit.platform.launcher)
+   }
+
+   tasks.test {
+       useJUnitPlatform()
+       // Konsist reads the source files of the other modules. Declare them, or the test stays UP-TO-DATE after they change.
+       inputs.files(
+           fileTree(rootDir) {
+               include("**/*.kt", "**/*.kts")
+               exclude("**/build/**", "**/.gradle/**")
+           },
+       ).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("konsistSources")
+       testLogging {
+           events("failed")
+           exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+       }
+   }
+   ```
+
+   `kotlin("jvm")` has no version when the Kotlin Gradle plugin is already on the build classpath, as in a project with convention plugins.
+   Otherwise give it the project's Kotlin version.
+   `exceptionFormat = FULL` prints the whole Konsist message, with every declaration that breaks the rule, in the build output.
+
+3. Add the test class, `konsistTest/src/test/kotlin/<package>/ArchitectureTest.kt`:
+
+   ```kotlin
+   class ArchitectureTest : FuturedArchitectureTests()
+   ```
+
+4. Run `./gradlew :konsistTest:test`. `./gradlew check` runs it too.
+   A CI that runs other tasks, such as `lintCheck`, needs `:konsistTest:test` added, or Konsist never runs there.
+
+A failed rule fails the test.
+The message names the rule id, says how to fix it and lists each declaration that breaks it, with its file and line:
+
+```text
+ArchitectureTest > screen-has-component FAILED
+    KoAssertionFailedException: Assert 'screen-has-component' was violated (1 time).
+    Add a class named *Component in the same package that implements the Screen interface, or move the interface next to the Component that implements it.
+    Invalid declarations:
+    └── Interface FirstScreen file:///…/app/src/main/kotlin/app/futured/sample/ui/first/FirstScreen.kt:3:1
 ```
-
-`konsist-rules` brings Konsist `1.0.0-beta.1` and JUnit `5.13.4` into the test module.
-See `sample/konsistTest/build.gradle.kts` for the test task setup.
 
 The test class inherits every Futured rule, so a new rule reaches the project with the next version bump:
 
@@ -398,6 +470,27 @@ Then it proves three things in `sample/`:
 To try it by hand, put the word anywhere in `sample/` and run `./gradlew -p sample check`, or add a bare TODO to `sample/iosApp` and run `swiftlint lint` there.
 
 ## Add a rule
+
+### Pick the tool
+
+ktlint is for formatting only.
+For any other Kotlin rule, ask whether one file is enough to decide it:
+
+- **Yes: detekt.** A detekt rule looks at one file at a time.
+  The plugin runs it in every module without extra setup, the IDE plugin can show its findings in the editor, and a baseline can hold old findings.
+- **No: Konsist.** A Konsist rule sees every file of the project at once, so it can check that something exists, or is missing, in another file.
+  In return each project needs the test module from [Konsist](#3-konsist), the CI must run it, and there is no baseline.
+
+| The rule checks | Tool | Example |
+| --- | --- | --- |
+| Names, shape or calls inside one declaration | detekt | `UseCaseShape`: a use case's name, its `var`s and its public functions |
+| The imports of one file | detekt | `domain` must not import `data` |
+| That a matching declaration exists in another file | Konsist | `screen-has-component`: `FirstScreen` needs a `FirstComponent` in the same package |
+| Something across all files | Konsist | No two classes share a name, every use case has a test class |
+
+detekt with type resolution can follow a reference into another file, but it cannot list the files of the project, so it cannot report that something is missing.
+
+### Where the rule goes
 
 Each tool has one place for its rules:
 
