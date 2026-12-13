@@ -5,10 +5,18 @@ Every Futured Kotlin Multiplatform project uses the same rules and the same conf
 
 The artifacts are on Maven Central under the group `app.futured.lint`.
 
-**Status:** early. The team configs are complete and strict.
-ktlint has a test rule, which proves that it loads the Futured rules.
-The first real rules are the detekt rules `UseCaseShape` and `SuppressWithReason`, the Konsist rule `screen-has-component`
-and the SwiftLint rules `futured_todo_with_ticket` and `futured_disable_with_reason`; more come next.
+**Status:** early. The team configs are complete and strict, and the first Futured rules are in [What it checks](#what-it-checks); more come next.
+
+## Start here
+
+| You want to | Read |
+| --- | --- |
+| Lint a new project | [Set up](#set-up) |
+| Move an existing project to it | [docs/adopt.md](docs/adopt.md), the steps for a coding agent, or [Adopt it in an existing project](#adopt-it-in-an-existing-project) by hand |
+| Update to a new release | [Update to a new version](#update-to-a-new-version) |
+| Know which command to run | [Commands](#commands) |
+| Switch a rule off or change it in one project | [Override the team config](#override-the-team-config) |
+| Add a rule or change the team config for everyone | [CONTRIBUTING.md](CONTRIBUTING.md) |
 
 ## What it checks
 
@@ -26,7 +34,38 @@ Every finding fails the build:
 - SwiftLint: `strict: true` turns warnings into errors, and `force_cast` and `force_try` are errors again.
 - Konsist: a broken rule fails the test.
 
-## Use it in a project
+The Futured rules on top of the tools' own:
+
+| Tool | Rule | Checks |
+| --- | --- | --- |
+| detekt | `UseCaseShape` | A class whose supertype is `UseCase` or `FlowUseCase` ends with `UseCase`, holds no `var` and has no public function besides its overrides |
+| detekt | `SuppressWithReason` | Every `@Suppress` has a reason, see [Suppressions and TODOs in the code](#suppressions-and-todos-in-the-code) |
+| detekt | `ForbiddenComment`, set in the team config | Every TODO and FIXME names its Jira ticket |
+| Konsist | `screen-has-component` | Every `*Screen` interface in a `ui` package is implemented by a `*Component` class in the same package, as in the KMP template |
+| SwiftLint | `futured_disable_with_reason` | Every `swiftlint:disable` has a reason |
+| SwiftLint | `futured_todo_with_ticket` | Every TODO and FIXME names its Jira ticket |
+| ktlint | `futured:no-secret-trigger-word` | A test rule that proves ktlint loads the Futured rules |
+
+A new rule reaches a project with its next version bump.
+
+## Commands
+
+| Command | What it does | When |
+| --- | --- | --- |
+| `./gradlew lintCheck` | ktlint, detekt and Android Lint in every module, and Konsist. A task of the KMP template, not of the plugin | Before a pull request. The CI runs the same |
+| `./gradlew ktlintFormat` | Fixes what ktlint reports, where it can | When ktlint fails |
+| `./gradlew futuredLintSync` | Writes the team block into `.editorconfig` and the plugin version into the SwiftLint URL | After a version bump. `futuredLintCheck` says when |
+| `./gradlew :konsistTest:test` | Konsist only | While you fix a Konsist finding |
+| `./gradlew detektBaseline` | Writes the detekt baseline of every module | Once, when an existing project adopts the plugin |
+| `swiftlint lint` in `iosApp` | SwiftLint, which Xcode also runs on every build | While you fix a SwiftLint finding |
+
+The plugin's own checks need no command: they run before `detekt`, `ktlintCheck` and `check`, see [How it works](#how-it-works).
+A project without the template's `lintCheck` runs `./gradlew detekt ktlintCheck :konsistTest:test`.
+`-x <task>` leaves one task out of a run, for example `./gradlew lintCheck -x detekt`.
+
+## Set up
+
+For a new project, or by hand. An existing project also reads [Adopt it in an existing project](#adopt-it-in-an-existing-project).
 
 ### Requirements
 
@@ -99,59 +138,7 @@ The plugin sets up:
 - ktlint with the `futured` rule set. It reads its config from `.editorconfig`.
 - A detekt baseline per module, when its file exists, see [Adopt it in an existing project](#adopt-it-in-an-existing-project).
 - `detektReportMerge` in the root project, which writes `build/reports/detekt/merged.xml`, for example for Danger.
-- `futuredLintSync` and `futuredLintCheck` in the root project, for the team files, see below.
-
-The `futured` detekt rule set:
-
-| Rule | Checks |
-| --- | --- |
-| `UseCaseShape` | A class whose supertype is `UseCase` or `FlowUseCase` ends with `UseCase`, holds no `var` and has no public function besides its overrides |
-
-`UseCaseShape` matches the supertype by name, so it needs no type resolution, and it skips use cases that extend a project base class.
-A project with another naming scheme sets its suffixes in `config/lint-overrides.yml`:
-
-```yaml
-futured:
-  UseCaseShape:
-    # reason: the project names use cases *Case and *FlowCase
-    nameSuffixes: ['UseCase', 'Case']
-```
-
-When a project moves from its own setup to the plugin:
-
-- Remove its detekt and ktlint plugins, their versions and its `detektReportMerge` task.
-- In a `lintCheck` task that picks modules by plugin id, as the template's `LintCheckTask` does, change `io.gitlab.arturbosch.detekt` to `dev.detekt`.
-  Until then `lintCheck` skips detekt, and the plugin fails it, see [Every lint tool runs](#every-lint-tool-runs).
-- Move its changes from `config/detekt.yml` to `config/lint-overrides.yml`, see [Override the team config](#override-the-team-config), and delete `config/detekt.yml`.
-- Run `./gradlew futuredLintSync` and move `iosApp/.swiftlint.yml` to the team config, see [SwiftLint](#4-swiftlint).
-
-The plugin stops the build with the fix while a module still applies detekt 1 (`io.gitlab.arturbosch.detekt`) or while `config/detekt.yml` exists.
-
-#### Team files
-
-Two team files live in the project's repository, because the IDE and Xcode read them from there:
-the ktlint block in `.editorconfig` and the SwiftLint config URL in `iosApp/.swiftlint.yml`.
-The plugin carries both for its version:
-
-- `./gradlew futuredLintSync` writes the team block into `.editorconfig` between marker lines and the plugin version into the SwiftLint URL.
-- `futuredLintCheck` runs before `check`, `detekt` and `ktlintCheck`.
-  It fails while the block differs from the plugin's, while the SwiftLint URL has another version,
-  or while `iosApp/.swiftlint.yml` does not load the team config with `strict: true`.
-  The error says how to fix it.
-
-A project without `iosApp/.swiftlint.yml` has only the `.editorconfig` part.
-
-#### Every lint tool runs
-
-A deleted line in `lintCheck`, or an old plugin id in it, would leave the build green with a tool skipped.
-So the plugin checks the tasks a build runs before the first one starts:
-
-- Whenever `futuredLintCheck` runs, a module must depend on `konsist-rules`, see [Konsist](#3-konsist).
-- When `lintCheck` runs, it must include `detekt` and `ktlintCheck` of every module with the plugin and `test` of the Konsist module.
-- A task left out on purpose with `-x`, as in `./gradlew lintCheck -x detekt`, is not required.
-
-The error names the skipped tasks and how to add them.
-`sample/build.gradle.kts` has a complete `lintCheck`.
+- `futuredLintSync` and `futuredLintCheck` in the root project, see [Team files](#team-files) and [Every lint tool runs](#every-lint-tool-runs).
 
 ### 3. Konsist
 
@@ -246,12 +233,6 @@ ArchitectureTest > screen-has-component FAILED
     └── Interface FirstScreen file:///…/app/src/main/kotlin/app/futured/sample/ui/first/FirstScreen.kt:3:1
 ```
 
-The test class inherits every Futured rule, so a new rule reaches the project with the next version bump:
-
-| Rule id | Checks |
-| --- | --- |
-| `screen-has-component` | Every `*Screen` interface in a `ui` package is implemented by a `*Component` class in the same package, as in the KMP template |
-
 ### 4. SwiftLint
 
 `iosApp/.swiftlint.yml` loads the team config from Maven Central, with the version in the URL.
@@ -268,15 +249,7 @@ strict: true
 The version must be the plugin version: `futuredLintSync` writes it and `futuredLintCheck` fails while it differs.
 A published version never changes, so a project gets new rules only when it bumps the plugin.
 
-The team config is tested with SwiftLint 0.65.1, the version this repository's CI runs.
-The project runs the SwiftLint each developer has from Homebrew, and another version can report differently:
-a fixed rule can find new problems in unchanged code, or make a `swiftlint:disable` superfluous, which `strict: true` turns into an error.
-When your result differs from a colleague's or from CI, compare `swiftlint version` first.
-
-SwiftLint downloads the file on the first run and caches it in `iosApp/.swiftlint/RemoteConfigCache`, which it adds to `.gitignore` by itself.
-When a later download fails, it uses the cache and prints a warning.
-Without network and without a cache, or with a version that does not exist, it falls back to its default config and drops `strict: true`, so the run passes.
-SwiftLint has no option to fail instead, so the Run Script build phase checks its output.
+Run SwiftLint from this Run Script build phase. It also fails when SwiftLint can't load the team config, see [SwiftLint config by URL](#swiftlint-config-by-url).
 It runs in Xcode and in CI through `xcodebuild`:
 
 ```sh
@@ -300,6 +273,42 @@ if echo "$output" | grep -q "Falling back to default configuration"; then
 fi
 exit $status
 ```
+
+## Adopt it in an existing project
+
+A coding agent can do the whole move, from the survey to the pull request, with [docs/adopt.md](docs/adopt.md).
+By hand, follow [Set up](#set-up). A project that had its own lint setup also changes this:
+
+- Remove its detekt and ktlint plugins, their versions and its `detektReportMerge` task.
+- In a `lintCheck` task that picks modules by plugin id, as the template's `LintCheckTask` does, change `io.gitlab.arturbosch.detekt` to `dev.detekt`.
+  Until then `lintCheck` skips detekt, and the plugin fails it, see [Every lint tool runs](#every-lint-tool-runs).
+- Add the Konsist test module and run it from `lintCheck`, see [Konsist](#3-konsist). The plugin fails every lint task while no module runs Konsist.
+- Move its changes from `config/detekt.yml` to `config/lint-overrides.yml`, see [Override the team config](#override-the-team-config), and delete `config/detekt.yml`.
+- Run `./gradlew futuredLintSync` and move `iosApp/.swiftlint.yml` to the team config, see [SwiftLint](#4-swiftlint).
+
+The plugin stops the build with the fix while a module still applies detekt 1 (`io.gitlab.arturbosch.detekt`) or while `config/detekt.yml` exists.
+
+An existing project will have findings on day one. Accept the existing ones and fail only on new ones:
+
+1. ktlint: run `./gradlew ktlintFormat` once, in its own commit, and fix by hand what it cannot.
+   Formatting needs no baseline.
+2. detekt: run `./gradlew detektBaseline`.
+   It writes `config/detekt-baseline/<module>.xml` for each module, for example `shared-ui.xml` for `:shared:ui`.
+   Commit the files. From then on, findings listed there are ignored and any new finding fails the build.
+3. SwiftLint 0.55 or newer: run `swiftlint lint --write-baseline swiftlint-baseline.json` once in `iosApp`, commit the file,
+   and run `swiftlint lint --baseline swiftlint-baseline.json` in the Xcode build phase and in CI.
+4. Konsist has no baseline. Fix the findings, or narrow `scope` or switch the test off, see [Konsist overrides](#konsist).
+
+TODOs without a ticket and suppressions without a reason are findings too, so the baselines take the existing ones.
+
+A baseline may only shrink: fix the findings in it over time, and never regenerate it to make a new finding pass.
+
+## Update to a new version
+
+1. Bump `futuredLint` in `gradle/libs.versions.toml`. This updates the plugin, detekt, ktlint and every rule, the Konsist ones included.
+2. Run `./gradlew futuredLintSync`. It updates the team block in `.editorconfig` and the version in the SwiftLint URL.
+3. Commit everything in one pull request. Until step 2 runs, `futuredLintCheck` fails the build.
+4. A new or stricter rule can fail the build. Fix the findings, record them in the baseline, or override the rule with its reason, see [Override the team config](#override-the-team-config).
 
 ## Override the team config
 
@@ -389,6 +398,16 @@ style:
     active: false # reason: legacy screens, fixed module by module
 ```
 
+`UseCaseShape` matches the supertype by name, so it needs no type resolution, and it skips use cases that extend a project base class.
+A project with another naming scheme sets its suffixes in `config/lint-overrides.yml`:
+
+```yaml
+futured:
+  UseCaseShape:
+    # reason: the project names use cases *Case and *FlowCase
+    nameSuffixes: ['UseCase', 'Case']
+```
+
 ### Konsist
 
 The rules are test methods of `FuturedArchitectureTests`, so a project overrides them in Kotlin:
@@ -431,143 +450,45 @@ type_name:
 A rule block replaces the team block for that rule, it does not merge with it.
 Copy every key of the team block you want to keep: above, leaving out `max_length` would drop the team's 50 for SwiftLint's default 40.
 
-## Adopt it in an existing project
+## How it works
 
-A coding agent can do the whole move, from the survey to the pull request, with [docs/adopt.md](docs/adopt.md).
+### Team files
 
-An existing project will have findings on day one. Accept the existing ones and fail only on new ones:
+Two team files live in the project's repository, because the IDE and Xcode read them from there:
+the ktlint block in `.editorconfig` and the SwiftLint config URL in `iosApp/.swiftlint.yml`.
+The plugin carries both for its version:
 
-1. ktlint: run `./gradlew ktlintFormat` once, in its own pull request, and fix by hand what it cannot.
-   Formatting needs no baseline.
-2. detekt: run `./gradlew detektBaseline`.
-   It writes `config/detekt-baseline/<module>.xml` for each module, for example `shared-ui.xml` for `:shared:ui`.
-   Commit the files. From then on, findings listed there are ignored and any new finding fails the build.
-3. SwiftLint 0.55 or newer: run `swiftlint lint --write-baseline swiftlint-baseline.json` once in `iosApp`, commit the file,
-   and run `swiftlint lint --baseline swiftlint-baseline.json` in the Xcode build phase and in CI.
-4. Konsist has no baseline. Fix the findings, or narrow `scope` or switch the test off, see [Konsist overrides](#konsist).
+- `./gradlew futuredLintSync` writes the team block into `.editorconfig` between marker lines and the plugin version into the SwiftLint URL.
+- `futuredLintCheck` runs before `check`, `detekt` and `ktlintCheck`.
+  It fails while the block differs from the plugin's, while the SwiftLint URL has another version,
+  or while `iosApp/.swiftlint.yml` does not load the team config with `strict: true`.
+  The error says how to fix it.
 
-TODOs without a ticket and suppressions without a reason are findings too, so the baselines take the existing ones.
+A project without `iosApp/.swiftlint.yml` has only the `.editorconfig` part.
 
-A baseline may only shrink: fix the findings in it over time, and never regenerate it to make a new finding pass.
+### Every lint tool runs
 
-## Update to a new version
+A deleted line in `lintCheck`, or an old plugin id in it, would leave the build green with a tool skipped.
+So the plugin checks the tasks a build runs before the first one starts:
 
-1. Bump `futuredLint` in `gradle/libs.versions.toml`. This updates the plugin, detekt, ktlint and every rule.
-2. Run `./gradlew futuredLintSync`. It updates the team block in `.editorconfig` and the version in the SwiftLint URL.
-3. Commit everything in one pull request. Until step 2 runs, `futuredLintCheck` fails the build.
+- Whenever `futuredLintCheck` runs, a module must depend on `konsist-rules`, see [Konsist](#3-konsist).
+- When `lintCheck` runs, it must include `detekt` and `ktlintCheck` of every module with the plugin and `test` of the Konsist module.
+- A task left out on purpose with `-x`, as in `./gradlew lintCheck -x detekt`, is not required.
 
-## Develop
+The error names the skipped tasks and how to add them.
+`sample/build.gradle.kts` has a complete `lintCheck`.
 
-| Path | Published as | What it is |
-| --- | --- | --- |
-| `gradle-plugin/` | plugin `app.futured.lint` (`app.futured.lint:gradle-plugin`) | Applies ktlint and detekt with the rules and the team config, and pins their versions |
-| `ktlint-rules/` | `app.futured.lint:ktlint-rules` | ktlint rule set `futured` |
-| `detekt-rules/` | `app.futured.lint:detekt-rules` | detekt rule set `futured`, enabled by its bundled `config/config.yml` |
-| `detekt-config/detekt.yml` | `app.futured.lint:detekt-config@yml` | Team detekt config, which the plugin loads |
-| `konsist-rules/` | `app.futured.lint:konsist-rules` | `FuturedArchitectureTests` base class |
-| `config/.editorconfig` | inside the plugin, written by `./gradlew futuredLintSync` | Team ktlint config |
-| `swiftlint-config/swiftlint.yml` | `app.futured.lint:swiftlint-config@yml` | Team SwiftLint config with the `futured_*` custom rules |
-| `sample/` | not published | A consuming project used by `scripts/verify.sh` |
+### SwiftLint config by URL
 
-Run the checks with:
+The team config is tested with SwiftLint 0.65.1, the version this repository's CI runs.
+The project runs the SwiftLint each developer has from Homebrew, and another version can report differently:
+a fixed rule can find new problems in unchanged code, or make a `swiftlint:disable` superfluous, which `strict: true` turns into an error.
+When your result differs from a colleague's or from CI, compare `swiftlint version` first.
 
-```sh
-scripts/verify.sh
-```
-
-The script needs JDK 17 and `swiftlint` on `PATH`, and takes about 1 minute.
-CI pins SwiftLint in `.github/actions/setup-swiftlint/action.yml`, because a new SwiftLint can report differently.
-The script warns when the `swiftlint` on your `PATH` is another version.
-To move CI to a new SwiftLint, change the version and the checksum there, the `digest` of `portable_swiftlint.zip` in the release,
-and the tested version in [SwiftLint](#4-swiftlint).
-It builds and tests the rules and the plugin, publishes them to Maven Local and runs `futuredLintSync` in `sample/`.
-It also checks that `swiftlint-config` lands at the Maven path the `parent_config` URL names.
-`sample/iosApp/.swiftlint.yml` loads the team SwiftLint config straight from `swiftlint-config/`, so the run tests the current version.
-Then it proves three things in `sample/`:
-
-1. The clean sample passes all four tools.
-2. ktlint fails when `SECRET_LINT_TRIGGERING_WORD` appears in a class name, a string or a comment.
-   The word comes from the ktlint test rule `futured:no-secret-trigger-word`. The other tools have real rules, so they need none.
-3. One finding of each kind fails its tool:
-   an ordinary finding, a `UseCaseShape` finding, a TODO without its ticket and a suppression without its reason fail detekt;
-   a warning, a TODO without its ticket and a `swiftlint:disable` without its reason fail SwiftLint;
-   and a `*Screen` without its `*Component` fails Konsist.
-
-To try it by hand, put the word anywhere in `sample/` and run `./gradlew -p sample check`, or add a bare TODO to `sample/iosApp` and run `swiftlint lint` there.
-
-## Add a rule
-
-### Pick the tool
-
-ktlint is for formatting only.
-For any other Kotlin rule, ask whether one file is enough to decide it:
-
-- **Yes: detekt.** A detekt rule looks at one file at a time.
-  The plugin runs it in every module without extra setup, the IDE plugin can show its findings in the editor, and a baseline can hold old findings.
-- **No: Konsist.** A Konsist rule sees every file of the project at once, so it can check that something exists, or is missing, in another file.
-  In return each project needs the test module from [Konsist](#3-konsist), the CI must run it, and there is no baseline.
-
-| The rule checks | Tool | Example |
-| --- | --- | --- |
-| Names, shape or calls inside one declaration | detekt | `UseCaseShape`: a use case's name, its `var`s and its public functions |
-| The imports of one file | detekt | `domain` must not import `data` |
-| That a matching declaration exists in another file | Konsist | `screen-has-component`: `FirstScreen` needs a `FirstComponent` in the same package |
-| Something across all files | Konsist | No two classes share a name, every use case has a test class |
-
-detekt with type resolution can follow a reference into another file, but it cannot list the files of the project, so it cannot report that something is missing.
-
-### Where the rule goes
-
-Each tool has one place for its rules:
-
-| Tool | Write the rule | Register it | Test it |
-| --- | --- | --- | --- |
-| detekt | A `Rule` class in `detekt-rules/src/main/kotlin/app/futured/lint/detekt/` | `FuturedRuleSetProvider`, and `active: true` with its options in `detekt-rules/src/main/resources/config/config.yml` | `dev.detekt.test.lint` in `detekt-rules/src/test/` |
-| ktlint | A `Rule` class with the id `futured:<rule>` in `ktlint-rules/src/main/kotlin/app/futured/lint/ktlint/` | `FuturedRuleSetProvider` | `assertThatRule` from `ktlint-test` in `ktlint-rules/src/test/` |
-| Konsist | A function in `FuturedKonsistRules` that asserts with `testName` set to the rule id | An `open` test method in `FuturedArchitectureTests` | A test that runs the function on files in a temporary directory, in `konsist-rules/src/test/` |
-| SwiftLint | A regex rule `futured_<rule>` under `custom_rules` in `swiftlint-config/swiftlint.yml` | Nothing else | `scripts/verify.sh` |
-
-1. Write the message for the person or the agent who only reads the build output: what is wrong, why it matters and how to fix it.
-2. Test both sides: code the rule reports and code it must leave alone.
-3. Give every option a team default and show the override in [Override the team config](#override-the-team-config) when a project is likely to need it.
-4. Add the rule to the tables in this README.
-5. Run `scripts/verify.sh`.
-
-`scripts/verify.sh` does not grow with every rule.
-It proves the wiring: that a consuming project runs each tool with the team config and that a Futured rule loads and fails the build.
-One rule per tool is enough for that, so a new rule needs only its unit test.
-Change the script only when a tool gets its first real rule, which replaces the test rule there, or when the wiring changes.
-
-## Change the team config
-
-The team config is `detekt-config/detekt.yml`, `config/.editorconfig` and `swiftlint-config/swiftlint.yml`.
-Change it like code:
-
-1. Open a pull request here.
-   Write `# reason:` next to every key that differs from the tool's default, so the next person knows why it is there.
-2. A release ships the change.
-   Say in the release notes which rule got stricter or looser.
-3. Each project takes the change when it moves to that version, see [Update to a new version](#update-to-a-new-version).
-   A stricter rule can fail its build: fix the findings, or record them in the baseline.
-
-## Release
-
-1. Merge to `main` through a pull request; the `verify` check must pass.
-2. Push a tag `vX.Y.Z` with a strict semantic version, for example `v0.2.0`.
-   Only repository admins can create, move or delete tags.
-3. `.github/workflows/release.yml` runs `scripts/verify.sh`, signs the artifacts and publishes version `X.Y.Z` of the rules, the team configs and the plugin to Maven Central.
-4. It then creates a GitHub Release with generated notes.
-5. Open a pull request that moves the README examples to `X.Y.Z`, and `gradle.properties` and `sample/gradle/libs.versions.toml` to the next `-SNAPSHOT`.
-
-The workflow needs these repository secrets: `MAVEN_CENTRAL_REPOSITORY_USERNAME`, `MAVEN_CENTRAL_REPOSITORY_PASSWORD`, `GPG_SIGNING_PRIVATE_KEY` and `GPG_SIGNING_PASSWORD`.
-Maven Central never lets you change or delete a published version; to fix a release, push a new patch tag.
-Local builds use `0.3.0-SNAPSHOT` from `gradle.properties`.
-
-## Not done yet
-
-- A check that a detekt baseline only shrinks.
-- More real rules. detekt, Konsist and SwiftLint have the first ones; the ktlint test rule shows where a ktlint rule goes.
-
+SwiftLint downloads the file on the first run and caches it in `iosApp/.swiftlint/RemoteConfigCache`, which it adds to `.gitignore` by itself.
+When a later download fails, it uses the cache and prints a warning.
+Without network and without a cache, or with a version that does not exist, it falls back to its default config and drops `strict: true`, so the run passes.
+SwiftLint has no option to fail instead, so the [Run Script](#4-swiftlint) checks its output.
 ## License
 
 [MIT](LICENSE)
