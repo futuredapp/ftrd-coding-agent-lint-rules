@@ -5,7 +5,7 @@ Every Futured Kotlin Multiplatform project uses the same rules and the same conf
 
 The artifacts are on Maven Central under the group `app.futured.lint`.
 
-**Status:** early. The team configs are complete and strict, and the first Futured rules are in [What it checks](#what-it-checks); more come next.
+**Status:** early. The team configs are complete and strict, and the first Futured rules are in [docs/rules.md](docs/rules.md); more come next.
 
 ## Start here
 
@@ -15,6 +15,7 @@ The artifacts are on Maven Central under the group `app.futured.lint`.
 | Move an existing project to it | [docs/adopt.md](docs/adopt.md), the steps for a coding agent, or [Adopt it in an existing project](#adopt-it-in-an-existing-project) by hand |
 | Update to a new release | [Update to a new version](#update-to-a-new-version) |
 | Know which command to run | [Commands](#commands) |
+| See which rules it checks | [docs/rules.md](docs/rules.md) |
 | Switch a rule off or change it in one project | [Override the team config](#override-the-team-config) |
 | Add a rule or change the team config for everyone | [CONTRIBUTING.md](CONTRIBUTING.md) |
 
@@ -34,19 +35,8 @@ Every finding fails the build:
 - SwiftLint: `strict: true` turns warnings into errors, and `force_cast` and `force_try` are errors again.
 - Konsist: a broken rule fails the test.
 
-The Futured rules on top of the tools' own:
-
-| Tool | Rule | Checks |
-| --- | --- | --- |
-| detekt | `UseCaseShape` | A class whose supertype is `UseCase` or `FlowUseCase` ends with `UseCase`, holds no `var` and has no public function besides its overrides |
-| detekt | `SuppressWithReason` | Every `@Suppress` has a reason, see [Suppressions and TODOs in the code](#suppressions-and-todos-in-the-code) |
-| detekt | `ForbiddenComment`, set in the team config | Every TODO and FIXME names its Jira ticket |
-| Konsist | `screen-has-component` | Every `*Screen` interface in a `ui` package is implemented by a `*Component` class in the same package, as in the KMP template |
-| SwiftLint | `futured_disable_with_reason` | Every `swiftlint:disable` has a reason |
-| SwiftLint | `futured_todo_with_ticket` | Every TODO and FIXME names its Jira ticket |
-| ktlint | `futured:no-secret-trigger-word` | A test rule that proves ktlint loads the Futured rules |
-
-A new rule reaches a project with its next version bump.
+Each tool runs its own rules with the team config, plus the Futured rules on top.
+Both are listed in [docs/rules.md](docs/rules.md). A new rule reaches a project with its next version bump.
 
 ## Commands
 

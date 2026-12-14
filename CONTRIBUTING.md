@@ -76,7 +76,7 @@ Each tool has one place for its rules:
 1. Write the message for the person or the agent who only reads the build output: what is wrong, why it matters and how to fix it.
 2. Test both sides: code the rule reports and code it must leave alone.
 3. Give every option a team default and show the override in [Override the team config](README.md#override-the-team-config) when a project is likely to need it.
-4. Add the rule to [What it checks](README.md#what-it-checks) in the README.
+4. Add the rule to [docs/rules.md](docs/rules.md).
 5. Run `scripts/verify.sh`.
 
 `scripts/verify.sh` does not grow with every rule.
