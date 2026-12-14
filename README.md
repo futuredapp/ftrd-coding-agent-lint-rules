@@ -123,8 +123,8 @@ Without convention plugins, apply it in each module with `id("app.futured.lint")
 The plugin sets up:
 
 - detekt with the `futured` rule set and the team config on top of detekt's default config.
-  It checks `src/{main,commonMain,jvmMain,androidMain,appleMain,iosMain}/kotlin` and skips generated code.
-  Other source sets, such as Android flavors in `src/<flavor>/kotlin`, are not checked yet.
+  It checks every `src/<source set>/kotlin` and `src/<source set>/java` folder, so tests, flavors and Kotlin in `src/main/java` too,
+  and skips generated code. detekt's default config already leaves tests out of rules such as `MagicNumber`.
   `./gradlew detekt` runs without type resolution, so the team config only uses rules that work without it.
 - ktlint with the `futured` rule set. It reads its config from `.editorconfig`.
 - A detekt baseline per module, when its file exists, see [Adopt it in an existing project](#adopt-it-in-an-existing-project).
@@ -302,21 +302,31 @@ An existing project will have findings on day one. Accept the existing ones and 
    Formatting needs no baseline.
 2. detekt: run `./gradlew detektBaseline`.
    It writes `config/detekt-baseline/<module>.xml` for each module, for example `shared-ui.xml` for `:shared:ui`.
-   Commit the files. From then on, findings listed there are ignored and any new finding fails the build.
+   Commit the files. From then on, findings listed there are ignored and a new finding fails the build.
+   detekt keys a finding by rule, file name and the place in the code, such as `MagicNumber:Timeout.kt:4242`, not by line:
+   moved lines and a renamed function still match, a changed place (`4242` to `4343`) is a new finding.
+   The same finding a second time in the same file has the same key, so the baseline hides it too.
 3. SwiftLint 0.55 or newer: run `swiftlint lint --write-baseline swiftlint-baseline.json` once in the folder of `.swiftlint.yml` and commit the file.
    The [Run Script](#4-swiftlint) uses it when it exists.
+   SwiftLint keys a finding by file, rule and the text of its line: moved lines still match,
+   while an edited line or any further finding in the file fails the build.
 4. Konsist has no baseline. Fix the findings, or narrow `scope` or switch the test off, see [Konsist overrides](#konsist).
 
 TODOs without a ticket and suppressions without a reason are findings too, so the baselines take the existing ones.
 
 A baseline may only shrink: fix the findings in it over time, and never regenerate it to make a new finding pass.
+After a fix, regenerate it, so the fixed finding leaves the file: a stale entry would let the same finding back in unnoticed.
+The one exception is the pull request that moves to a new version, see [Update to a new version](#update-to-a-new-version).
+The build doesn't check that a baseline only shrinks, so review its diff in the pull request.
 
 ## Update to a new version
 
 1. Bump `futuredLint` in `gradle/libs.versions.toml`. This updates the plugin, detekt, ktlint and every rule, the Konsist ones included.
 2. Run `./gradlew futuredLintSync`. It updates the team block in `.editorconfig` and the version in the SwiftLint URL.
 3. Commit everything in one pull request. Until step 2 runs, `futuredLintCheck` fails the build.
-4. A new or stricter rule can fail the build. Fix the findings, record them in the baseline, or override the rule with its reason, see [Override the team config](#override-the-team-config).
+4. A version that checks more, with a new or stricter rule or more source folders, can fail the build on code that was there before.
+   Fix the findings, or record them by regenerating the baseline in this pull request, or override the rule with its reason, see [Override the team config](#override-the-team-config).
+   This is the only time a baseline may grow. The release notes say what a version checks more.
 
 ## Override the team config
 
@@ -342,7 +352,7 @@ In the code the build checks that a suppression has a reason, see [Suppressions 
 
 ### Suppressions and TODOs in the code
 
-A suppression in the code says why: `// reason: …` on the line directly above it, or at the end of its line.
+A suppression in the code says why: `// reason: …` on the line directly above it, above the declaration's other annotations such as `@Composable`, or at the end of its line.
 A TODO or FIXME names its Jira ticket: `TODO(KMP-123): …`.
 Without a ticket, create one before you merge, or fix the code now and delete the comment.
 A reason is for code that stays as it is; a TODO is for code that changes later.

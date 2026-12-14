@@ -11,7 +11,8 @@ WORD="SECRET_LINT_""TRIGGERING_WORD"
 KOTLIN_PROBE="$SAMPLE/app/src/main/kotlin/app/futured/sample/TriggerProbe.kt"
 SWIFT_PROBE="$SAMPLE/iosApp/Sources/TriggerProbe.swift"
 LOG="$(mktemp)"
-trap 'rm -f "$KOTLIN_PROBE" "$SWIFT_PROBE" "$LOG"' EXIT
+FALLBACK_DIR="$(mktemp -d)"
+trap 'rm -f "$KOTLIN_PROBE" "$SWIFT_PROBE" "$LOG"; rm -rf "$FALLBACK_DIR"' EXIT
 
 step() { printf '\n==> %s\n' "$1"; }
 fail() { printf 'FAIL: %s\n' "$1" >&2; exit 1; }
@@ -52,7 +53,7 @@ if [[ "$LOCAL_SWIFTLINT" != "$PINNED_SWIFTLINT" ]]; then
   echo "WARNING: CI uses SwiftLint $PINNED_SWIFTLINT, see .github/actions/setup-swiftlint/action.yml. Results can differ."
 fi
 
-step "1/6 Build, test and publish the rules to Maven Local"
+step "1/7 Build, test and publish the rules to Maven Local"
 "$ROOT/gradlew" -p "$ROOT" --console=plain --quiet build publishToMavenLocal
 # Projects load the SwiftLint config by URL, so the published file must sit at the Maven path the URL names.
 VERSION="$(grep '^version=' "$ROOT/gradle.properties" | cut -d= -f2)"
@@ -61,15 +62,15 @@ cmp -s "$ROOT/swiftlint-config/swiftlint.yml" "$PUBLISHED_SWIFTLINT" \
   || fail "$PUBLISHED_SWIFTLINT is missing or differs from swiftlint-config/swiftlint.yml"
 echo "OK: swiftlint-config is published as $(basename "$PUBLISHED_SWIFTLINT")"
 
-step "2/6 Sync the team .editorconfig into the sample"
+step "2/7 Sync the team .editorconfig into the sample"
 sample_gradle --quiet futuredLintSync
 
-step "3/6 Clean sample passes every tool"
+step "3/7 Clean sample passes every tool"
 sample_gradle --quiet --rerun-tasks check lintCheck || fail "clean sample failed Gradle check or lintCheck"
 swiftlint_sample || fail "clean sample failed SwiftLint"
 echo "OK: ktlint, detekt, Konsist and SwiftLint pass"
 
-step "4/6 Add the trigger word in a class name, a string and a comment"
+step "4/7 Add the trigger word in a class name, a string and a comment"
 cat > "$KOTLIN_PROBE" <<KOTLIN
 package app.futured.sample
 
@@ -80,11 +81,11 @@ class ${WORD}Holder {
 KOTLIN
 echo "Wrote $KOTLIN_PROBE"
 
-step "5/6 ktlint fails on the word"
+step "5/7 ktlint fails on the word"
 # It reports the 3 places. detekt, Konsist and SwiftLint have real rules instead, checked in step 6.
 expect_failure "ktlint" "futured:no-secret-trigger-word" 3 ktlint_sample
 
-step "6/6 Strictness: one finding of each kind fails the build"
+step "6/7 Strictness: one finding of each kind fails the build"
 rm -f "$KOTLIN_PROBE" "$SWIFT_PROBE"
 # MagicNumber is an ordinary detekt finding. detekt 2 fails the build on any finding.
 # LoginCase breaks the Futured rule UseCaseShape: a use case named without the UseCase suffix.
@@ -132,5 +133,17 @@ package app.futured.sample.ui.probe
 interface ProbeScreen
 KOTLIN
 expect_failure "Konsist" "screen-has-component" 1 sample_gradle :konsistTest:test
+
+step "7/7 SwiftLint says when it can't load the team config"
+# With a parent_config it can't download and no cache, SwiftLint passes with its default config.
+# The Run Script in the README fails the build on this message, so a SwiftLint that rewords it would switch that check off.
+# Version 0.0.0 of swiftlint-config does not exist.
+printf 'parent_config: https://repo1.maven.org/maven2/app/futured/lint/swiftlint-config/0.0.0/swiftlint-config-0.0.0.yml\nstrict: true\n' \
+  > "$FALLBACK_DIR/.swiftlint.yml"
+printf 'struct FallbackProbe {}\n' > "$FALLBACK_DIR/FallbackProbe.swift"
+(cd "$FALLBACK_DIR" && swiftlint lint) > "$LOG" 2>&1 || true
+grep -q "Falling back to default configuration" "$LOG" \
+  || { cat "$LOG"; fail "SwiftLint no longer prints 'Falling back to default configuration'; update the Run Script in the README"; }
+echo "OK: SwiftLint prints the message the Run Script checks"
 
 printf '\nAll checks passed.\n'
