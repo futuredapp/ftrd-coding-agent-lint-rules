@@ -99,6 +99,7 @@ class FuturedLintPlugin : Plugin<Project> {
                 konsistModules = root.allprojects.filter { it.declaresKonsistRules(versions.group) }.map { it.path },
                 group = versions.group,
                 version = versions.version,
+                configureOnDemand = gradle.startParameter.isConfigureOnDemand,
             )
             if (problems.isNotEmpty()) throw GradleException(problems.joinToString("\n"))
         }

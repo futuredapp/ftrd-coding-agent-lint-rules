@@ -5,6 +5,8 @@ package app.futured.lint.gradle
  * a deleted line in `lintCheck` or a wrong plugin id would otherwise leave the build green with a tool skipped.
  *
  * Whenever `futuredLintCheck` runs, the project must have a module that runs the Futured Konsist rules.
+ * With configure on demand Gradle configures only the modules a build needs, so a module's own lint run
+ * can't see the Konsist module; there the Konsist module is required only when `lintCheck` runs.
  * When `lintCheck` runs too, it must include `detekt` and `ktlintCheck` of every module with the plugin
  * and the `test` task of every Konsist module.
  * A task left out with `-x` on the command line is not required.
@@ -27,7 +29,8 @@ internal object LintGate {
      * @param tasksToRun paths of the tasks the build runs.
      * @param excluded task names and paths given with `-x`.
      * @param lintModules paths of the projects that apply the plugin.
-     * @param konsistModules paths of the projects that depend on [KONSIST_ARTIFACT].
+     * @param konsistModules paths of the projects that depend on [KONSIST_ARTIFACT], among those configured.
+     * @param configureOnDemand whether Gradle configures only the projects the build needs.
      */
     fun problems(
         tasksToRun: Set<String>,
@@ -36,11 +39,13 @@ internal object LintGate {
         konsistModules: Collection<String>,
         group: String,
         version: String,
+        configureOnDemand: Boolean = false,
     ): List<String> {
         if (taskPath(ROOT, CHECK_TASK_NAME) !in tasksToRun) return emptyList()
         val problems = mutableListOf<String>()
-        if (konsistModules.isEmpty()) problems += missingKonsistModule(group, version)
-        if (taskPath(ROOT, TASK_NAME) in tasksToRun) {
+        val lintCheckRuns = taskPath(ROOT, TASK_NAME) in tasksToRun
+        if (konsistModules.isEmpty() && (lintCheckRuns || !configureOnDemand)) problems += missingKonsistModule(group, version)
+        if (lintCheckRuns) {
             val required = lintModules.flatMap { listOf(taskPath(it, DETEKT), taskPath(it, KTLINT)) } +
                 konsistModules.map { taskPath(it, TEST) }
             val missing = required.filter { it !in tasksToRun && !it.isExcludedBy(excluded) }
@@ -53,7 +58,7 @@ internal object LintGate {
         "No module runs the Futured Konsist rules. " +
             "Why: they are JUnit tests, so app.futured.lint can't run them; they run in the project's own test module. " +
             "Fix: add a JVM test module that depends on $group:$KONSIST_ARTIFACT:$version " +
-            "with `class ArchitectureTest : FuturedArchitectureTests()`, see $README."
+            "with `class ArchitectureTest : FuturedArchitectureTests()`, and run its test from $TASK_NAME, see $README."
 
     private fun skippedTasks(missing: List<String>): String {
         val fixes = buildList {

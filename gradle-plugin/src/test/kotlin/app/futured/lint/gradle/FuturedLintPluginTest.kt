@@ -149,6 +149,21 @@ class FuturedLintPluginTest {
     }
 
     @Test
+    fun `with configure on demand a module's own lint run passes and lintCheck still checks every tool`() {
+        writeProject(source = CLEAN_SOURCE, lintCheckDependsOn = """"detekt", "ktlintCheck"""")
+        write("gradle.properties", "org.gradle.configureondemand=true")
+
+        // Gradle configures only the root project here, so it can't see :konsistTest.
+        runner(CURRENT_GRADLE, ":detekt", ":ktlintCheck").build()
+        // A task name without a path configures every project, so lintCheck sees :konsistTest.
+        val lintCheck = runner(CURRENT_GRADLE, "lintCheck").buildAndFail()
+        writeProject(source = CLEAN_SOURCE, lintCheckDependsOn = """"detekt", "ktlintCheck", ":konsistTest:test"""")
+        runner(CURRENT_GRADLE, "lintCheck").build()
+
+        assertThat(lintCheck.output).contains("lintCheck skips :konsistTest:test")
+    }
+
+    @Test
     fun `a lint tool left out with -x is not required in lintCheck`() {
         writeProject(source = CLEAN_SOURCE, lintCheckDependsOn = """"ktlintCheck", ":konsistTest:test"""")
 
