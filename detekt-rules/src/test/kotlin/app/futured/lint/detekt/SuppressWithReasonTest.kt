@@ -40,6 +40,35 @@ class SuppressWithReasonTest {
     }
 
     @Test
+    fun `allows a reason above the other annotations and modifiers of the declaration`() {
+        val code = """
+            // reason: a Composable layout is one long function
+            @Composable
+            @Suppress("LongMethod")
+            fun Screen() = Unit
+
+            // reason: the mapper keeps the API's names
+            @Deprecated("Use the new mapper")
+            @Suppress("FunctionNaming")
+            private fun Legacy_mapper() = Unit
+        """.trimIndent()
+
+        assertThat(rule.lint(code)).isEmpty()
+    }
+
+    @Test
+    fun `reports a suppression after other annotations when the reason is missing`() {
+        val code = """
+            // Shows the screen.
+            @Composable
+            @Suppress("LongMethod")
+            fun Screen() = Unit
+        """.trimIndent()
+
+        assertThat(rule.lint(code)).hasSize(1)
+    }
+
+    @Test
     fun `ignores other annotations`() {
         val code = """
             @Deprecated("Use the new mapper")

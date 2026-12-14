@@ -41,6 +41,18 @@ class FuturedLintPluginTest {
     }
 
     @Test
+    fun `detekt checks tests, flavors and Kotlin in src main java`() {
+        writeProject(source = CLEAN_SOURCE)
+        write("src/main/java/Login.kt", USE_CASE_SOURCE)
+        write("src/test/kotlin/LoginTest.kt", "// TODO read the user from a fixture\nclass LoginTest")
+        write("src/demo/kotlin/Demo.kt", "fun scale(value: Int): Int = value * 4242")
+
+        val result = runner(CURRENT_GRADLE, "detekt").buildAndFail()
+
+        assertThat(result.output).contains("Login.kt", "UseCaseShape", "LoginTest.kt", "ForbiddenComment", "Demo.kt", "MagicNumber")
+    }
+
+    @Test
     fun `the project override file changes the team config`() {
         writeProject(source = USE_CASE_SOURCE)
         write(

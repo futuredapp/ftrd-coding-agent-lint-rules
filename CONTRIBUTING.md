@@ -39,6 +39,9 @@ Then it proves three things in `sample/`:
    a warning, a TODO without its ticket and a `swiftlint:disable` without its reason fail SwiftLint;
    and a `*Screen` without its `*Component` fails Konsist.
 
+Last, it checks that SwiftLint still prints `Falling back to default configuration` when it can't load the team config,
+because the [Run Script](README.md#4-swiftlint) fails the build on that message.
+
 To try it by hand, put the word anywhere in `sample/` and run `./gradlew -p sample check`, or add a bare TODO to `sample/iosApp` and run `swiftlint lint` there.
 
 ## Add a rule
@@ -117,5 +120,4 @@ A `-SNAPSHOT` plugin accepts any SwiftLint `parent_config`, and `futuredLintSync
 ## Not done yet
 
 - A check that a detekt baseline only shrinks.
-- detekt on other source sets, such as Android flavors in `src/<flavor>/kotlin`.
 - More real rules. detekt, Konsist and SwiftLint have the first ones; the ktlint test rule shows where a ktlint rule goes.

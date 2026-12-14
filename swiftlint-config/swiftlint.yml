@@ -84,9 +84,7 @@ opt_in_rules:
   - vertical_parameter_alignment_on_call
   - vertical_whitespace_closing_braces
   - yoda_condition
-analyzer_rules:
-  - unused_declaration
-  - unused_import
+# No analyzer_rules: they run only with `swiftlint analyze` and a compiler log, and projects run `swiftlint lint`.
 
 # Rule configurations
 identifier_name:

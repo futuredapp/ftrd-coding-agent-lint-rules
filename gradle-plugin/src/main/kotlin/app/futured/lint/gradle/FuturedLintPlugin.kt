@@ -12,6 +12,7 @@ import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.tasks.TaskProvider
 import org.jlleitschuh.gradle.ktlint.KtlintExtension
 import org.jlleitschuh.gradle.ktlint.reporter.ReporterType
+import java.io.File
 import java.util.Properties
 
 /**
@@ -122,7 +123,7 @@ class FuturedLintPlugin : Plugin<Project> {
         extensions.configure(DetektExtension::class.java) { detekt ->
             detekt.ignoreFailures.set(false)
             detekt.buildUponDefaultConfig.set(true)
-            detekt.source.setFrom(SOURCE_DIRS.map { file(it) })
+            detekt.source.setFrom(provider { sourceDirs() })
             detekt.config.setFrom(teamConfig)
             if (overrides.asFile.exists()) detekt.config.from(overrides)
             // One file per module, because `detektBaseline` overwrites its target. A missing file means no baseline.
@@ -154,6 +155,16 @@ class FuturedLintPlugin : Plugin<Project> {
                 .from(detektTask.map { it.reports.checkstyle.outputLocation })
         }
     }
+
+    /**
+     * Every `src/<source set>/kotlin` and `src/<source set>/java` folder of the module: main code, tests,
+     * flavors and every Kotlin Multiplatform target, also Kotlin that an Android module keeps in `src/main/java`.
+     * The folders are listed rather than taken from the source sets, which also hold generated code.
+     */
+    private fun Project.sourceDirs(): List<File> = file("src").listFiles().orEmpty()
+        .flatMap { sourceSet -> SOURCE_DIR_NAMES.map { sourceSet.resolve(it) } }
+        .filter { it.isDirectory }
+        .sorted()
 
     /** `shared-ui` for the module `:shared:ui`, and the project name for a single-module build. */
     private fun Project.baselineName(): String =
@@ -219,14 +230,7 @@ class FuturedLintPlugin : Plugin<Project> {
         const val OLD_CONFIG_PATH = "config/detekt.yml"
         const val BASELINE_DIR = "config/detekt-baseline"
         const val GENERATED_DIR = "/build/generated/"
-        val SOURCE_DIRS = listOf(
-            "src/main/kotlin",
-            "src/commonMain/kotlin",
-            "src/jvmMain/kotlin",
-            "src/androidMain/kotlin",
-            "src/appleMain/kotlin",
-            "src/iosMain/kotlin",
-        )
+        val SOURCE_DIR_NAMES = listOf("kotlin", "java")
     }
 }
 

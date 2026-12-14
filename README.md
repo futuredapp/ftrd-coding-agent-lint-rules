@@ -123,8 +123,8 @@ Without convention plugins, apply it in each module with `id("app.futured.lint")
 The plugin sets up:
 
 - detekt with the `futured` rule set and the team config on top of detekt's default config.
-  It checks `src/{main,commonMain,jvmMain,androidMain,appleMain,iosMain}/kotlin` and skips generated code.
-  Other source sets, such as Android flavors in `src/<flavor>/kotlin`, are not checked yet.
+  It checks every `src/<source set>/kotlin` and `src/<source set>/java` folder, so tests, flavors and Kotlin in `src/main/java` too,
+  and skips generated code. detekt's default config already leaves tests out of rules such as `MagicNumber`.
   `./gradlew detekt` runs without type resolution, so the team config only uses rules that work without it.
 - ktlint with the `futured` rule set. It reads its config from `.editorconfig`.
 - A detekt baseline per module, when its file exists, see [Adopt it in an existing project](#adopt-it-in-an-existing-project).
@@ -342,7 +342,7 @@ In the code the build checks that a suppression has a reason, see [Suppressions 
 
 ### Suppressions and TODOs in the code
 
-A suppression in the code says why: `// reason: …` on the line directly above it, or at the end of its line.
+A suppression in the code says why: `// reason: …` on the line directly above it, above the declaration's other annotations such as `@Composable`, or at the end of its line.
 A TODO or FIXME names its Jira ticket: `TODO(KMP-123): …`.
 Without a ticket, create one before you merge, or fix the code now and delete the comment.
 A reason is for code that stays as it is; a TODO is for code that changes later.
