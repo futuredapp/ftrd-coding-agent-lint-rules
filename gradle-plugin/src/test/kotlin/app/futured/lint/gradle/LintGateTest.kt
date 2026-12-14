@@ -64,12 +64,22 @@ class LintGateTest {
         assertThat(problems(tasks = setOf(":futuredLintCheck", ":app:detekt"))).isEmpty()
     }
 
+    @Test
+    fun `with configure on demand a module's own lint run does not need the Konsist module`() {
+        val moduleRun = setOf(":futuredLintCheck", ":app:detekt")
+
+        assertThat(problems(tasks = moduleRun, konsistModules = emptyList(), configureOnDemand = true)).isEmpty()
+        assertThat(problems(tasks = moduleRun + ":lintCheck", konsistModules = emptyList(), configureOnDemand = true))
+            .anySatisfy { assertThat(it).contains("No module runs the Futured Konsist rules", "run its test from lintCheck") }
+    }
+
     private fun problems(
         tasks: Set<String>,
         excluded: List<String> = emptyList(),
         lintModules: List<String> = listOf(":app", ":shared:ui"),
         konsistModules: List<String> = listOf(":konsistTest"),
-    ) = LintGate.problems(tasks, excluded, lintModules, konsistModules, group = "app.futured.lint", version = "1.0.0")
+        configureOnDemand: Boolean = false,
+    ) = LintGate.problems(tasks, excluded, lintModules, konsistModules, "app.futured.lint", "1.0.0", configureOnDemand)
 
     private companion object {
         val COMPLETE = setOf(
