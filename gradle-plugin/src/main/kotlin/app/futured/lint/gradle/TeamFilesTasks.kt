@@ -71,7 +71,8 @@ abstract class FuturedLintCheckTask : FuturedLintTeamFilesTask() {
         throw GradleException(
             "The Futured team files don't match app.futured.lint ${lintVersion.get()}: ${problems.joinToString("; ")}. " +
                 "Why: the team rules in .editorconfig and .swiftlint.yml must be the plugin's, " +
-                "so Kotlin and Swift run the same release of the rules, and Xcode must run SwiftLint. " +
+                "so Kotlin and Swift run the same release of the rules" +
+                (if (runScriptProblem != null) ", and Xcode must run SwiftLint. " else ". ") +
                 "Fix: ${fixes.joinToString(" ").replaceFirstChar(Char::lowercaseChar)}",
         )
     }

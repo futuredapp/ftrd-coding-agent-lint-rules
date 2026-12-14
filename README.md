@@ -476,7 +476,8 @@ The plugin carries both for its version:
   The error says how to fix it.
 
 A project without `iosApp/.swiftlint.yml` has only the `.editorconfig` part.
-A project whose Xcode project is generated, for example by XcodeGen or Tuist, and not committed has no Run Script check.
+The plugin looks for `*.xcodeproj` up to three folders below the root, such as `iosApp/App/App.xcodeproj`, and skips build output and `Pods`.
+A project whose Xcode project is generated, for example by XcodeGen or Tuist, and not committed, or lies deeper, has no Run Script check.
 
 ### Every lint tool runs
 
