@@ -101,13 +101,16 @@ Change it like code:
 1. Merge to `main` through a pull request; the `verify` check must pass.
 2. Push a tag `vX.Y.Z` with a strict semantic version, for example `v0.2.0`.
    Only repository admins can create, move or delete tags.
+   Pick the version by what the release brings, while the version starts with `0.`:
+   new rules and team config changes raise the last number (`0.3.0` → `0.3.1`),
+   a new tool or feature, such as Android Lint, raises the middle one (`0.3.1` → `0.4.0`).
 3. `.github/workflows/release.yml` runs `scripts/verify.sh`, signs the artifacts and publishes version `X.Y.Z` of the rules, the team configs and the plugin to Maven Central.
 4. It then creates a GitHub Release with generated notes.
 5. Open a pull request that moves the README examples to `X.Y.Z`, and `gradle.properties` and `sample/gradle/libs.versions.toml` to the next `-SNAPSHOT`.
 
 The workflow needs these repository secrets: `MAVEN_CENTRAL_REPOSITORY_USERNAME`, `MAVEN_CENTRAL_REPOSITORY_PASSWORD`, `GPG_SIGNING_PRIVATE_KEY` and `GPG_SIGNING_PASSWORD`.
 Maven Central never lets you change or delete a published version; to fix a release, push a new patch tag.
-Local builds use `0.4.0-SNAPSHOT` from `gradle.properties`.
+Local builds use `0.3.1-SNAPSHOT` from `gradle.properties`.
 To try one in a project, run `./gradlew publishToMavenLocal` and add `mavenLocal()` to the project's plugin and dependency repositories.
 A `-SNAPSHOT` plugin accepts any SwiftLint `parent_config`, and `futuredLintSync` writes the `-SNAPSHOT` version into the URL, which Maven Central doesn't have: keep the released URL.
 
