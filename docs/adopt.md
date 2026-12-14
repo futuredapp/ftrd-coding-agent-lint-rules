@@ -49,7 +49,8 @@ including the list for a project that moves from its own setup.
   The plugin fails every lint task while no module runs Konsist, so it comes in now; its findings wait for step 5.
 - In `lintCheck`, the detekt plugin id is `dev.detekt`, see [Every lint tool runs](../README.md#every-lint-tool-runs).
 - With `iosApp/.swiftlint.yml`: put the `parent_config` URL and `strict: true` on top and keep only the project's own keys below, as in [SwiftLint](../README.md#4-swiftlint).
-  `futuredLintCheck` fails every lint task until the file loads the team config; its findings wait for step 6.
+  Replace the Xcode build phase that runs SwiftLint with the Run Script from the README, with its `cd` set to the folder of `.swiftlint.yml` and its first line kept.
+  `futuredLintCheck` fails every lint task until the file loads the team config and an Xcode project has the Run Script; the findings wait for step 6.
 - Run `./gradlew futuredLintSync`. It writes the team block into `.editorconfig`. Keep the project's own sections below the block.
 
 The rule "a key with the team's value is no override" holds for `.editorconfig` and `.swiftlint.yml` too: delete such keys.
@@ -89,9 +90,8 @@ Green: `./gradlew lintCheck` passes. The plugin fails it while `lintCheck` skips
 
 ## 6. SwiftLint
 
-Only when the project has `iosApp/.swiftlint.yml`. Follow [SwiftLint](../README.md#4-swiftlint):
-replace the Run Script with the one from the README, with its `cd` set to the folder of `.swiftlint.yml` and its first line kept,
-and write a baseline for old findings, see [Adopt it in an existing project](../README.md#adopt-it-in-an-existing-project).
+Only when the project has `iosApp/.swiftlint.yml`. The Run Script from step 2 fails the iOS build until this step is done.
+Fix the findings, and write a baseline for the rest, see [Adopt it in an existing project](../README.md#adopt-it-in-an-existing-project).
 
 - Drop the project's `opt_in_rules` that the team config already enables.
 - A severity change such as `force_cast: warning` does nothing, because `strict: true` fails on warnings too.

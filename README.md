@@ -294,7 +294,7 @@ By hand, follow [Set up](#set-up). A project that had its own lint setup also ch
   Until then `lintCheck` skips detekt, and the plugin fails it, see [Every lint tool runs](#every-lint-tool-runs).
 - Add the Konsist test module and run it from `lintCheck`, see [Konsist](#3-konsist). The plugin fails every lint task while no module runs Konsist.
 - Move its changes from `config/detekt.yml` to `config/lint-overrides.yml`, see [Override the team config](#override-the-team-config), and delete `config/detekt.yml`.
-- Run `./gradlew futuredLintSync` and move `iosApp/.swiftlint.yml` to the team config, see [SwiftLint](#4-swiftlint).
+- Run `./gradlew futuredLintSync`, move `iosApp/.swiftlint.yml` to the team config and replace the Xcode Run Script, see [SwiftLint](#4-swiftlint).
 
 The plugin stops the build with the fix while a module still applies detekt 1 (`io.gitlab.arturbosch.detekt`) or while `config/detekt.yml` exists.
 
