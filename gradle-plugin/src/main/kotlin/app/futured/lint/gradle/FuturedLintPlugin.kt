@@ -63,6 +63,7 @@ class FuturedLintPlugin : Plugin<Project> {
             val configure = { task: FuturedLintTeamFilesTask ->
                 task.editorconfig.set(root.layout.projectDirectory.file(EditorconfigBlock.PATH))
                 task.swiftlintConfig.set(root.layout.projectDirectory.file(SwiftlintConfig.PATH))
+                task.repositoryRoot.set(root.layout.projectDirectory)
                 task.teamEditorconfig.set(teamEditorconfig)
                 task.lintGroup.set(versions.group)
                 task.lintVersion.set(versions.version)

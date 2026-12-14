@@ -246,9 +246,11 @@ A published version never changes, so a project gets new rules only when it bump
 
 Run SwiftLint from this Run Script build phase. It runs in Xcode and in CI through `xcodebuild`.
 SwiftLint passes everything when it finds no `.swiftlint.yml` or can't load the team config, see [SwiftLint config by URL](#swiftlint-config-by-url), so the script fails in both cases.
-Xcode runs it in the folder of the `.xcodeproj`; when `.swiftlint.yml` is in another folder, change the `cd`, for example to `"${SRCROOT}/../.."`:
+Xcode runs it in the folder of the `.xcodeproj`; when `.swiftlint.yml` is in another folder, change the `cd`, for example to `"${SRCROOT}/../.."`.
+Keep the first line: `futuredLintCheck` looks for it in the Xcode projects, see [Team files](#team-files).
 
 ```sh
+# futured-lint: SwiftLint Run Script
 if test -d "/opt/homebrew/bin/"; then
   PATH="/opt/homebrew/bin/:${PATH}"
 fi
@@ -469,10 +471,12 @@ The plugin carries both for its version:
 - `./gradlew futuredLintSync` writes the team block into `.editorconfig` between marker lines and the plugin version into the SwiftLint URL.
 - `futuredLintCheck` runs before `check`, `detekt` and `ktlintCheck`.
   It fails while the block differs from the plugin's, while the SwiftLint URL has another version,
-  or while `iosApp/.swiftlint.yml` does not load the team config with `strict: true`.
+  while `iosApp/.swiftlint.yml` does not load the team config with `strict: true`,
+  or while no Xcode project in the repository has the [Run Script](#4-swiftlint), found by its first line.
   The error says how to fix it.
 
 A project without `iosApp/.swiftlint.yml` has only the `.editorconfig` part.
+A project whose Xcode project is generated, for example by XcodeGen or Tuist, and not committed has no Run Script check.
 
 ### Every lint tool runs
 

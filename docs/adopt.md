@@ -90,7 +90,7 @@ Green: `./gradlew lintCheck` passes. The plugin fails it while `lintCheck` skips
 ## 6. SwiftLint
 
 Only when the project has `iosApp/.swiftlint.yml`. Follow [SwiftLint](../README.md#4-swiftlint):
-replace the Run Script with the one from the README, with its `cd` set to the folder of `.swiftlint.yml`,
+replace the Run Script with the one from the README, with its `cd` set to the folder of `.swiftlint.yml` and its first line kept,
 and write a baseline for old findings, see [Adopt it in an existing project](../README.md#adopt-it-in-an-existing-project).
 
 - Drop the project's `opt_in_rules` that the team config already enables.
