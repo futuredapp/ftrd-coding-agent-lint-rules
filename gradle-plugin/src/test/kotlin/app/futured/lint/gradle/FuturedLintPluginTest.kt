@@ -53,6 +53,22 @@ class FuturedLintPluginTest {
     }
 
     @Test
+    fun `UseCaseShape leaves a use case fake in the tests alone`() {
+        writeProject(source = CLEAN_SOURCE)
+        write("src/main/kotlin/UseCase.kt", "interface UseCase<A, T>")
+        write(
+            "src/test/kotlin/FakeLoginUseCase.kt",
+            """
+            class FakeLoginUseCase : UseCase<Unit, Unit> {
+                var calls = 0
+            }
+            """.trimIndent(),
+        )
+
+        runner(CURRENT_GRADLE, "detekt").build()
+    }
+
+    @Test
     fun `the project override file changes the team config`() {
         writeProject(source = USE_CASE_SOURCE)
         write(

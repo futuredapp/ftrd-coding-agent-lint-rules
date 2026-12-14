@@ -316,6 +316,7 @@ TODOs without a ticket and suppressions without a reason are findings too, so th
 
 A baseline may only shrink: fix the findings in it over time, and never regenerate it to make a new finding pass.
 After a fix, regenerate it, so the fixed finding leaves the file: a stale entry would let the same finding back in unnoticed.
+The one exception is the pull request that moves to a new version, see [Update to a new version](#update-to-a-new-version).
 The build doesn't check that a baseline only shrinks, so review its diff in the pull request.
 
 ## Update to a new version
@@ -323,7 +324,9 @@ The build doesn't check that a baseline only shrinks, so review its diff in the 
 1. Bump `futuredLint` in `gradle/libs.versions.toml`. This updates the plugin, detekt, ktlint and every rule, the Konsist ones included.
 2. Run `./gradlew futuredLintSync`. It updates the team block in `.editorconfig` and the version in the SwiftLint URL.
 3. Commit everything in one pull request. Until step 2 runs, `futuredLintCheck` fails the build.
-4. A new or stricter rule can fail the build. Fix the findings, record them in the baseline, or override the rule with its reason, see [Override the team config](#override-the-team-config).
+4. A version that checks more, with a new or stricter rule or more source folders, can fail the build on code that was there before.
+   Fix the findings, or record them by regenerating the baseline in this pull request, or override the rule with its reason, see [Override the team config](#override-the-team-config).
+   This is the only time a baseline may grow. The release notes say what a version checks more.
 
 ## Override the team config
 
