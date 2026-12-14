@@ -302,14 +302,21 @@ An existing project will have findings on day one. Accept the existing ones and 
    Formatting needs no baseline.
 2. detekt: run `./gradlew detektBaseline`.
    It writes `config/detekt-baseline/<module>.xml` for each module, for example `shared-ui.xml` for `:shared:ui`.
-   Commit the files. From then on, findings listed there are ignored and any new finding fails the build.
+   Commit the files. From then on, findings listed there are ignored and a new finding fails the build.
+   detekt keys a finding by rule, file name and the place in the code, such as `MagicNumber:Timeout.kt:4242`, not by line:
+   moved lines and a renamed function still match, a changed place (`4242` to `4343`) is a new finding.
+   The same finding a second time in the same file has the same key, so the baseline hides it too.
 3. SwiftLint 0.55 or newer: run `swiftlint lint --write-baseline swiftlint-baseline.json` once in the folder of `.swiftlint.yml` and commit the file.
    The [Run Script](#4-swiftlint) uses it when it exists.
+   SwiftLint keys a finding by file, rule and the text of its line: moved lines still match,
+   while an edited line or any further finding in the file fails the build.
 4. Konsist has no baseline. Fix the findings, or narrow `scope` or switch the test off, see [Konsist overrides](#konsist).
 
 TODOs without a ticket and suppressions without a reason are findings too, so the baselines take the existing ones.
 
 A baseline may only shrink: fix the findings in it over time, and never regenerate it to make a new finding pass.
+After a fix, regenerate it, so the fixed finding leaves the file: a stale entry would let the same finding back in unnoticed.
+The build doesn't check that a baseline only shrinks, so review its diff in the pull request.
 
 ## Update to a new version
 
