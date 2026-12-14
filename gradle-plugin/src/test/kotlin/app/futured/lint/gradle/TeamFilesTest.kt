@@ -2,6 +2,8 @@ package app.futured.lint.gradle
 
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.io.File
 
 class TeamFilesTest {
 
@@ -85,6 +87,26 @@ class TeamFilesTest {
 
         assertThat(config.problems(lines("parent_config: ../../swiftlint-config/swiftlint.yml", STRICT))).isEmpty()
         assertThat(config.problems(lines(STRICT))).containsExactly("iosApp/.swiftlint.yml has no parent_config")
+    }
+
+    @Test
+    fun `an Xcode project without the Run Script is a problem, and no Xcode project is none`() {
+        val withScript = """shellScript = "${SwiftlintRunScript.MARKER}\nif test -d \"/opt/homebrew/bin/\"; then";"""
+        val withOldScript = """shellScript = "if which swiftlint >/dev/null; then\n  swiftlint\nfi";"""
+
+        assertThat(SwiftlintRunScript.problem(listOf(withOldScript, withScript))).isNull()
+        assertThat(SwiftlintRunScript.problem(emptyList())).isNull()
+        assertThat(SwiftlintRunScript.problem(listOf(withOldScript)))
+            .isEqualTo("no Xcode project runs the SwiftLint Run Script from the README")
+    }
+
+    @Test
+    fun `the Xcode projects are found below the root, but not in build output or dependencies`(@TempDir root: File) {
+        listOf("iosApp/iosApp.xcodeproj", "iosApp/build/Copy.xcodeproj", "iosApp/Pods/Pods.xcodeproj", ".git/Old.xcodeproj")
+            .forEach { root.resolve("$it/project.pbxproj").apply { parentFile.mkdirs() }.writeText("") }
+
+        assertThat(SwiftlintRunScript.projectFiles(root).map { it.relativeTo(root).invariantSeparatorsPath })
+            .containsExactly("iosApp/iosApp.xcodeproj/project.pbxproj")
     }
 
     private fun swiftlint(url: String) = lines("parent_config: $url", "# reason", STRICT, "", "disabled_rules:", "  - todo")

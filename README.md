@@ -246,9 +246,11 @@ A published version never changes, so a project gets new rules only when it bump
 
 Run SwiftLint from this Run Script build phase. It runs in Xcode and in CI through `xcodebuild`.
 SwiftLint passes everything when it finds no `.swiftlint.yml` or can't load the team config, see [SwiftLint config by URL](#swiftlint-config-by-url), so the script fails in both cases.
-Xcode runs it in the folder of the `.xcodeproj`; when `.swiftlint.yml` is in another folder, change the `cd`, for example to `"${SRCROOT}/../.."`:
+Xcode runs it in the folder of the `.xcodeproj`; when `.swiftlint.yml` is in another folder, change the `cd`, for example to `"${SRCROOT}/../.."`.
+Keep the first line: `futuredLintCheck` looks for it in the Xcode projects, see [Team files](#team-files).
 
 ```sh
+# futured-lint: SwiftLint Run Script
 if test -d "/opt/homebrew/bin/"; then
   PATH="/opt/homebrew/bin/:${PATH}"
 fi
@@ -292,7 +294,7 @@ By hand, follow [Set up](#set-up). A project that had its own lint setup also ch
   Until then `lintCheck` skips detekt, and the plugin fails it, see [Every lint tool runs](#every-lint-tool-runs).
 - Add the Konsist test module and run it from `lintCheck`, see [Konsist](#3-konsist). The plugin fails every lint task while no module runs Konsist.
 - Move its changes from `config/detekt.yml` to `config/lint-overrides.yml`, see [Override the team config](#override-the-team-config), and delete `config/detekt.yml`.
-- Run `./gradlew futuredLintSync` and move `iosApp/.swiftlint.yml` to the team config, see [SwiftLint](#4-swiftlint).
+- Run `./gradlew futuredLintSync`, move `iosApp/.swiftlint.yml` to the team config and replace the Xcode Run Script, see [SwiftLint](#4-swiftlint).
 
 The plugin stops the build with the fix while a module still applies detekt 1 (`io.gitlab.arturbosch.detekt`) or while `config/detekt.yml` exists.
 
@@ -479,10 +481,13 @@ The plugin carries both for its version:
 - `./gradlew futuredLintSync` writes the team block into `.editorconfig` between marker lines and the plugin version into the SwiftLint URL.
 - `futuredLintCheck` runs before `check`, `detekt` and `ktlintCheck`.
   It fails while the block differs from the plugin's, while the SwiftLint URL has another version,
-  or while `iosApp/.swiftlint.yml` does not load the team config with `strict: true`.
+  while `iosApp/.swiftlint.yml` does not load the team config with `strict: true`,
+  or while no Xcode project in the repository has the [Run Script](#4-swiftlint), found by its first line.
   The error says how to fix it.
 
 A project without `iosApp/.swiftlint.yml` has only the `.editorconfig` part.
+The plugin looks for `*.xcodeproj` up to three folders below the root, such as `iosApp/App/App.xcodeproj`, and skips build output and `Pods`.
+A project whose Xcode project is generated, for example by XcodeGen or Tuist, and not committed, or lies deeper, has no Run Script check.
 
 ### Every lint tool runs
 

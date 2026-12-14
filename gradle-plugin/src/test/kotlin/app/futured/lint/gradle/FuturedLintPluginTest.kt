@@ -143,6 +143,23 @@ class FuturedLintPluginTest {
     }
 
     @Test
+    fun `an iOS app whose Xcode project lacks the Run Script fails until it has it`() {
+        writeProject(source = CLEAN_SOURCE)
+        write("iosApp/.swiftlint.yml", "parent_config: ../swiftlint-config/swiftlint.yml\nstrict: true")
+        write("iosApp/iosApp.xcodeproj/project.pbxproj", """shellScript = "swiftlint";""")
+
+        val failed = runner(CURRENT_GRADLE, "check").buildAndFail()
+        write("iosApp/iosApp.xcodeproj/project.pbxproj", """shellScript = "${SwiftlintRunScript.MARKER}\nswiftlint";""")
+        runner(CURRENT_GRADLE, "check").build()
+
+        assertThat(failed.output).contains(
+            "no Xcode project runs the SwiftLint Run Script from the README",
+            "Fix: replace the Xcode build phase that runs SwiftLint with the Run Script from the README",
+        )
+        assertThat(failed.output).doesNotContain("futuredLintSync and commit")
+    }
+
+    @Test
     fun `a project without a Konsist module fails the lint tasks but can still sync`() {
         writeProject(source = CLEAN_SOURCE, konsistModule = false)
 

@@ -2,6 +2,7 @@ package app.futured.lint.gradle
 
 import org.gradle.api.DefaultTask
 import org.gradle.api.GradleException
+import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.provider.Property
 import org.gradle.api.tasks.Input
@@ -21,6 +22,10 @@ abstract class FuturedLintTeamFilesTask : DefaultTask() {
     /** The project's `iosApp/.swiftlint.yml`. A project without it has no iOS app to check. */
     @get:Internal
     abstract val swiftlintConfig: RegularFileProperty
+
+    /** The root of the repository, where the plugin looks for the Xcode projects. */
+    @get:Internal
+    abstract val repositoryRoot: DirectoryProperty
 
     /** The team ktlint block, which the plugin carries for its version. */
     @get:Input
@@ -50,18 +55,25 @@ abstract class FuturedLintCheckTask : FuturedLintTeamFilesTask() {
         val swiftlintText = swiftlintConfig.get().asFile.textOrNull()
         val swiftlintProblems = swiftlintText?.let(swiftlint()::problems).orEmpty()
         problems += swiftlintProblems
+        // Only an iOS app with the team SwiftLint config needs the Run Script.
+        val runScriptProblem = swiftlintText?.let {
+            SwiftlintRunScript.problem(SwiftlintRunScript.projectFiles(repositoryRoot.get().asFile).map(File::readText))
+        }
+        problems.addAll(listOfNotNull(runScriptProblem))
         if (problems.isEmpty()) return
 
-        val sync = "run ./gradlew $SYNC_TASK_NAME and commit the changes."
-        val fix = if (swiftlintText == null || swiftlint().canSync(swiftlintText)) {
-            "Fix: $sync"
-        } else {
-            "Fix: ${swiftlintMigration(swiftlint().url)} Then $sync"
-        }
+        val needsSync = problems.size > listOfNotNull(runScriptProblem).size
+        val fixes = buildList {
+            if (swiftlintText != null && !swiftlint().canSync(swiftlintText)) add(swiftlintMigration(swiftlint().url))
+            if (runScriptProblem != null) add(RUN_SCRIPT_FIX)
+            if (needsSync) add((if (isEmpty()) "" else "Then ") + "run ./gradlew $SYNC_TASK_NAME and commit the changes.")
+        }.map { it.replaceFirstChar(Char::uppercaseChar) }
         throw GradleException(
             "The Futured team files don't match app.futured.lint ${lintVersion.get()}: ${problems.joinToString("; ")}. " +
                 "Why: the team rules in .editorconfig and .swiftlint.yml must be the plugin's, " +
-                "so Kotlin and Swift run the same release of the rules. $fix",
+                "so Kotlin and Swift run the same release of the rules" +
+                (if (runScriptProblem != null) ", and Xcode must run SwiftLint. " else ". ") +
+                "Fix: ${fixes.joinToString(" ").replaceFirstChar(Char::lowercaseChar)}",
         )
     }
 }
@@ -92,6 +104,11 @@ abstract class FuturedLintSyncTask : FuturedLintTeamFilesTask() {
 
 internal const val SYNC_TASK_NAME = "futuredLintSync"
 internal const val CHECK_TASK_NAME = "futuredLintCheck"
+
+private val RUN_SCRIPT_FIX =
+    "replace the Xcode build phase that runs SwiftLint with the Run Script from the README, " +
+        "which starts with `${SwiftlintRunScript.MARKER}`. " +
+        "See https://github.com/futuredapp/ftrd-coding-agent-lint-rules#4-swiftlint."
 
 private fun swiftlintMigration(url: String) =
     "start ${SwiftlintConfig.PATH} with `parent_config: $url` and `strict: true`, " +
