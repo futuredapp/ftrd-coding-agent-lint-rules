@@ -105,7 +105,7 @@ dependencyResolutionManagement {
 ### 2. ktlint and detekt: the Gradle plugin
 
 Apply `app.futured.lint` to every Kotlin module.
-In a project with convention plugins, such as the KMP template, apply it in the lint convention plugin:
+In a project with convention plugins or `buildSrc`, such as the KMP template, apply it in the lint convention plugin:
 
 ```toml
 # gradle/libs.versions.toml
@@ -134,6 +134,7 @@ The plugin sets up:
 
 - detekt with the `futured` rule set and the team config on top of detekt's default config.
   It checks `src/{main,commonMain,jvmMain,androidMain,appleMain,iosMain}/kotlin` and skips generated code.
+  Other source sets, such as Android flavors in `src/<flavor>/kotlin`, are not checked yet.
   `./gradlew detekt` runs without type resolution, so the team config only uses rules that work without it.
 - ktlint with the `futured` rule set. It reads its config from `.editorconfig`.
 - A detekt baseline per module, when its file exists, see [Adopt it in an existing project](#adopt-it-in-an-existing-project).
@@ -203,11 +204,15 @@ so this one module checks every other module, `commonMain` and `iosMain` include
 
    `kotlin("jvm")` has no version when the Kotlin Gradle plugin is already on the build classpath, as in a project with convention plugins.
    Otherwise give it the project's Kotlin version.
+   The module has no app code, so it doesn't apply `app.futured.lint`.
+   A root `allprojects {}` or `subprojects {}` block reaches this module too; when it registers a task the JVM plugin already has, such as `testClasses`, skip `:konsistTest` there.
    `exceptionFormat = FULL` prints the whole Konsist message, with every declaration that breaks the rule, in the build output.
 
 3. Add the test class, `konsistTest/src/test/kotlin/<package>/ArchitectureTest.kt`:
 
    ```kotlin
+   import app.futured.lint.konsist.FuturedArchitectureTests
+
    class ArchitectureTest : FuturedArchitectureTests()
    ```
 
@@ -249,8 +254,9 @@ strict: true
 The version must be the plugin version: `futuredLintSync` writes it and `futuredLintCheck` fails while it differs.
 A published version never changes, so a project gets new rules only when it bumps the plugin.
 
-Run SwiftLint from this Run Script build phase. It also fails when SwiftLint can't load the team config, see [SwiftLint config by URL](#swiftlint-config-by-url).
-It runs in Xcode and in CI through `xcodebuild`:
+Run SwiftLint from this Run Script build phase. It runs in Xcode and in CI through `xcodebuild`.
+SwiftLint passes everything when it finds no `.swiftlint.yml` or can't load the team config, see [SwiftLint config by URL](#swiftlint-config-by-url), so the script fails in both cases.
+Xcode runs it in the folder of the `.xcodeproj`; when `.swiftlint.yml` is in another folder, change the `cd`, for example to `"${SRCROOT}/../.."`:
 
 ```sh
 if test -d "/opt/homebrew/bin/"; then
@@ -263,8 +269,20 @@ if ! which swiftlint >/dev/null; then
   exit 1
 fi
 
+# The folder with .swiftlint.yml. SwiftLint lints this folder and reads its baseline from here.
+cd "${SRCROOT}" || exit 1
+if [ ! -f .swiftlint.yml ]; then
+  echo "error: No .swiftlint.yml in $(pwd). Set the cd in this Run Script to the folder that has it."
+  exit 1
+fi
+
+baseline=""
+if [ -f swiftlint-baseline.json ]; then
+  baseline="--baseline swiftlint-baseline.json"
+fi
+
 # SwiftLint passes everything with its default config when it cannot load the Futured config.
-output="$(swiftlint lint 2>&1)"
+output="$(swiftlint lint $baseline 2>&1)"
 status=$?
 echo "$output"
 if echo "$output" | grep -q "Falling back to default configuration"; then
@@ -295,8 +313,8 @@ An existing project will have findings on day one. Accept the existing ones and 
 2. detekt: run `./gradlew detektBaseline`.
    It writes `config/detekt-baseline/<module>.xml` for each module, for example `shared-ui.xml` for `:shared:ui`.
    Commit the files. From then on, findings listed there are ignored and any new finding fails the build.
-3. SwiftLint 0.55 or newer: run `swiftlint lint --write-baseline swiftlint-baseline.json` once in `iosApp`, commit the file,
-   and run `swiftlint lint --baseline swiftlint-baseline.json` in the Xcode build phase and in CI.
+3. SwiftLint 0.55 or newer: run `swiftlint lint --write-baseline swiftlint-baseline.json` once in the folder of `.swiftlint.yml` and commit the file.
+   The [Run Script](#4-swiftlint) uses it when it exists.
 4. Konsist has no baseline. Fix the findings, or narrow `scope` or switch the test off, see [Konsist overrides](#konsist).
 
 TODOs without a ticket and suppressions without a reason are findings too, so the baselines take the existing ones.
@@ -474,6 +492,8 @@ So the plugin checks the tasks a build runs before the first one starts:
 - Whenever `futuredLintCheck` runs, a module must depend on `konsist-rules`, see [Konsist](#3-konsist).
 - When `lintCheck` runs, it must include `detekt` and `ktlintCheck` of every module with the plugin and `test` of the Konsist module.
 - A task left out on purpose with `-x`, as in `./gradlew lintCheck -x detekt`, is not required.
+- With `org.gradle.configureondemand=true`, Gradle configures only the modules a build needs, so `./gradlew :shared:ui:detekt` can't see the Konsist module.
+  There the Konsist module is required only when `lintCheck` runs.
 
 The error names the skipped tasks and how to add them.
 `sample/build.gradle.kts` has a complete `lintCheck`.
@@ -487,8 +507,9 @@ When your result differs from a colleague's or from CI, compare `swiftlint versi
 
 SwiftLint downloads the file on the first run and caches it in `iosApp/.swiftlint/RemoteConfigCache`, which it adds to `.gitignore` by itself.
 When a later download fails, it uses the cache and prints a warning.
-Without network and without a cache, or with a version that does not exist, it falls back to its default config and drops `strict: true`, so the run passes.
-SwiftLint has no option to fail instead, so the [Run Script](#4-swiftlint) checks its output.
+Without network and without a cache, or with a version that does not exist, it falls back to its default config, prints `Falling back to default configuration` and drops `strict: true`, so the run passes.
+It also uses its default config, with no message, when it finds no `.swiftlint.yml` in the folder it runs in.
+SwiftLint has no option to fail instead, so the [Run Script](#4-swiftlint) checks both.
 ## License
 
 [MIT](LICENSE)

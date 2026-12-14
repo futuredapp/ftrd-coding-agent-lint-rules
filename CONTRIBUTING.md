@@ -108,8 +108,11 @@ Change it like code:
 The workflow needs these repository secrets: `MAVEN_CENTRAL_REPOSITORY_USERNAME`, `MAVEN_CENTRAL_REPOSITORY_PASSWORD`, `GPG_SIGNING_PRIVATE_KEY` and `GPG_SIGNING_PASSWORD`.
 Maven Central never lets you change or delete a published version; to fix a release, push a new patch tag.
 Local builds use `0.3.0-SNAPSHOT` from `gradle.properties`.
+To try one in a project, run `./gradlew publishToMavenLocal` and add `mavenLocal()` to the project's plugin and dependency repositories.
+A `-SNAPSHOT` plugin accepts any SwiftLint `parent_config`, and `futuredLintSync` writes the `-SNAPSHOT` version into the URL, which Maven Central doesn't have: keep the released URL.
 
 ## Not done yet
 
 - A check that a detekt baseline only shrinks.
+- detekt on other source sets, such as Android flavors in `src/<flavor>/kotlin`.
 - More real rules. detekt, Konsist and SwiftLint have the first ones; the ktlint test rule shows where a ktlint rule goes.
