@@ -8,13 +8,15 @@
  * Licensed under the Apache License, Version 2.0, see detekt-rules/src/main/resources/META-INF/licenses/detekt/LICENSE.
  *
  * Changed by Futured: the three files are one, the snippets are private, and ktlint formatting.
- * The tests call the counter directly, with the option CyclomaticComplexityVisitor sets.
- * The visitor only stores the count for detekt's report, so it is not copied.
+ * CyclomaticComplexityVisitor only stores the count for detekt's report, so it is not copied.
+ * The tests add up the functions of a file themselves, and the expected complexities follow our way to count.
  */
 package app.futured.lint.detekt
 
 import dev.detekt.test.utils.compileContentForTest
 import org.assertj.core.api.Assertions.assertThat
+import org.jetbrains.kotlin.psi.KtNamedFunction
+import org.jetbrains.kotlin.psi.psiUtil.collectDescendantsOfType
 import org.junit.jupiter.api.Test
 
 class CyclomaticComplexityOfFileTest {
@@ -29,20 +31,20 @@ class CyclomaticComplexityOfFileTest {
     fun complexityOfComplexAndNestedClass() {
         val mcc = calcComplexity(complexClass)
 
-        assertThat(mcc).isEqualTo(44)
+        assertThat(mcc).isEqualTo(30)
     }
 
     @Test
     fun counts() {
         val files = listOf(default, emptyEnum, emptyInterface, classWithFields, commentsClass, complexClass)
 
-        assertThat(files.sumOf { calcComplexity(it) }).isEqualTo(45)
+        assertThat(files.sumOf { calcComplexity(it) }).isEqualTo(31)
     }
 }
 
-private fun calcComplexity(content: String) = CyclomaticComplexity.calculate(compileContentForTest(content)) {
-    ignoreSimpleWhenEntries = false
-}
+private fun calcComplexity(content: String) = compileContentForTest(content).collectDescendantsOfType<KtNamedFunction>()
+    .filter { it.hasOwnComplexity() }
+    .sumOf { CyclomaticComplexity.calculate(it).complexity }
 
 private val default = """
     package cases

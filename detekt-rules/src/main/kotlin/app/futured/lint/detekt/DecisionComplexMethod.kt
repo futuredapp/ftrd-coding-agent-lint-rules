@@ -6,7 +6,8 @@
  * Licensed under the Apache License, Version 2.0, see detekt-rules/src/main/resources/META-INF/licenses/detekt/LICENSE.
  *
  * Changed by Futured: the package, the class name (it was CyclomaticComplexMethod), no @ActiveByDefault, and ktlint formatting.
- * It counts exactly like the original.
+ * It counts in another way than the original, checks the methods of anonymous objects and local classes too,
+ * has one option instead of six, and its message lists what it counted.
  */
 package app.futured.lint.detekt
 
@@ -16,104 +17,72 @@ import dev.detekt.api.Entity
 import dev.detekt.api.Finding
 import dev.detekt.api.Rule
 import dev.detekt.api.config
-import org.jetbrains.kotlin.psi.KtBlockExpression
-import org.jetbrains.kotlin.psi.KtExpression
 import org.jetbrains.kotlin.psi.KtNamedFunction
-import org.jetbrains.kotlin.psi.KtReturnExpression
-import org.jetbrains.kotlin.psi.KtWhenExpression
 
 /**
  * Complex methods are hard to understand and read. It might not be obvious what side-effects a complex method has.
  * Prefer splitting up complex methods into smaller methods that are in turn easier to understand.
  * Smaller methods can also be named much clearer which leads to improved readability of the code.
  *
- * This rule uses McCabe's Cyclomatic Complexity (MCC) metric to measure the number of
- * linearly independent paths through a function's source code (https://www.ndepend.com/docs/code-metrics#CC).
- * The higher the number of independent paths, the more complex a method is.
- * Complex methods use too many of the following statements.
- * Each one of them adds one to the complexity count.
+ * This rule is based on McCabe's Cyclomatic Complexity (MCC), which counts the paths through a function.
+ * It counts the decisions a reader has to follow, so a plain lookup table costs as much as one `if`.
+ * A function starts at 1, and each of these adds 1:
  *
- * - __Conditional statements__ - `if`, `else if`, `when`
- * - __Jump statements__ - `continue`, `break`
- * - __Loops__ - `for`, `while`, `do-while`, `forEach`
- * - __Operators__ `&&`, `||`, `?:`
- * - __Exceptions__ - `catch`, `use`
- * - __Scope Functions__ - `let`, `run`, `with`, `apply`, and `also` ->
- * [Reference](https://kotlinlang.org/docs/scope-functions.html)
+ * - __Conditional statements__ - `if`, `else if`, and an `if` guard in a `when`
+ * - __Loops__ - `for`, `while`, `do-while`, and `forEach`, `forEachIndexed` and `repeat` with a block
+ * - __Operators__ - `&&`, `||`, and `?:` when its right side can give a value
+ * - __Exceptions__ - `catch`
+ * - __Scope functions after `?.`__ - `let`, `run`, `also`, `apply` and `use` with a block, because the block runs only for a value
+ * - __`when` with a subject__ - 1 for all plain arms together, and 1 for each arm that holds something from this list
+ * - __`when` without a subject__, or with `true` or `false` as the subject - 1 for each arm, as in an `if`, `else if` chain
+ *
+ * Everything else is free, but what is inside it still counts:
+ * `else`, also in a `when`, `try`, `finally`, `break`, `continue`, `return`, `throw`, a plain `?.`, scope functions without `?.`,
+ * lambdas, local functions, and a `?:` guard, which always leaves: `?: return`, `?: throw`, `?: error("")` or a `?: run { }` that ends so.
+ *
+ * The rule checks every function in a class body, also in an anonymous object or a local class, and every top-level function.
+ * A local or anonymous function counts in the function around it.
+ * Property accessors, constructors and `init` blocks are not checked.
+ *
+ * There are no types here, so names decide: a project function named `run` counts as the one from the standard library.
  */
 class DecisionComplexMethod(
     config: Config,
-) : Rule(config, "Prefer splitting up complex methods into smaller, easier to test methods.") {
+) : Rule(config, "The function takes too many decisions. Split it by meaning.") {
 
-    @Configuration("The maximum allowed McCabe's Cyclomatic Complexity (MCC) for a method.")
+    @Configuration("The highest complexity a function may have.")
     private val allowedComplexity: Int by config(defaultValue = 14)
 
-    @Configuration("Ignores a complex method if it only contains a single when expression.")
-    private val ignoreSingleWhenExpression: Boolean by config(false)
-
-    @Configuration("Whether to ignore simple (braceless) when entries.")
-    private val ignoreSimpleWhenEntries: Boolean by config(false)
-
-    @Configuration("Whether to ignore functions which are often used instead of an `if` or `for` statement.")
-    private val ignoreNestingFunctions: Boolean by config(false)
-
-    @Configuration("Whether to ignore local functions and count them as one")
-    private val ignoreLocalFunctions: Boolean by config(false)
-
-    @Configuration("Comma separated list of function names which add complexity.")
-    private val nestingFunctions: Set<String> by config(DEFAULT_NESTING_FUNCTIONS) { it.toSet() }
-
     override fun visitNamedFunction(function: KtNamedFunction) {
-        if (ignoreSingleWhenExpression && hasSingleWhenExpression(function.bodyExpression)) {
-            return
+        if (function.hasOwnComplexity()) {
+            check(function)
         }
+        super.visitNamedFunction(function)
+    }
 
-        val complexity = CyclomaticComplexity.calculate(function) {
-            this.ignoreSimpleWhenEntries = this@DecisionComplexMethod.ignoreSimpleWhenEntries
-            this.ignoreNestingFunctions = this@DecisionComplexMethod.ignoreNestingFunctions
-            this.ignoreLocalFunctions = this@DecisionComplexMethod.ignoreLocalFunctions
-            this.nestingFunctions = this@DecisionComplexMethod.nestingFunctions
-        }
+    private fun check(function: KtNamedFunction) {
+        val result = CyclomaticComplexity.calculate(function)
 
-        if (complexity > allowedComplexity) {
+        if (result.complexity > allowedComplexity) {
             report(
                 Finding(
                     Entity.atName(function),
-                    "The function ${function.nameAsSafeName} appears to be too complex " +
-                        "based on Cyclomatic Complexity (complexity: $complexity). " +
-                        "The maximum allowed complexity for methods is set to '$allowedComplexity'",
+                    "${function.name ?: "The anonymous function"} has complexity ${result.complexity}, " +
+                        "the limit is $allowedComplexity: ${result.describePoints()}. $WHY $FIX",
                 ),
             )
         }
     }
 
-    private fun hasSingleWhenExpression(bodyExpression: KtExpression?): Boolean =
-        when {
-            bodyExpression is KtBlockExpression && bodyExpression.statements.size == 1 -> {
-                val statement = bodyExpression.statements.single()
-                statement is KtWhenExpression || statement.returnsWhenExpression()
-            }
+    /** The base point is in the list too, so the numbers add up to the complexity. */
+    private fun CyclomaticComplexity.describePoints(): String {
+        val highestFirst = points.entries.sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key })
+        return highestFirst.joinToString(separator = "") { (label, count) -> "$count $label, " } + "1 for the function itself"
+    }
 
-            // the case where function-expression syntax is used: `fun test() = when { ... }`
-            bodyExpression is KtWhenExpression -> true
-
-            else -> false
-        }
-
-    private fun KtExpression.returnsWhenExpression() =
-        this is KtReturnExpression && this.returnedExpression is KtWhenExpression
-
-    companion object {
-        val DEFAULT_NESTING_FUNCTIONS = listOf(
-            "also",
-            "apply",
-            "forEach",
-            "isNotNull",
-            "ifNull",
-            "let",
-            "run",
-            "use",
-            "with",
-        )
+    private companion object {
+        const val WHY = "Why: every point is one more path to follow when reading and to cover with a test."
+        const val FIX = "Fix: move a group of these decisions into a function with a telling name, " +
+            "or turn conditions on one value into a `when (value)` table, whose plain arms cost 1 together."
     }
 }

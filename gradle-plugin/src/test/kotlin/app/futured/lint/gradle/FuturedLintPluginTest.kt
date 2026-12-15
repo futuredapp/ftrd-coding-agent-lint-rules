@@ -106,8 +106,8 @@ class FuturedLintPluginTest {
         val on = runner(CURRENT_GRADLE, "detekt").buildAndFail()
 
         assertThat(off.output).contains("The function reported ", "[CyclomaticComplexMethod]").doesNotContain("[DecisionComplexMethod]")
-        assertThat(on.output).contains("The function reported ", "[DecisionComplexMethod]").doesNotContain("[CyclomaticComplexMethod]")
-        assertThat(off.output + on.output).doesNotContain("The function suppressed ")
+        assertThat(on.output).contains("reported has complexity 15", "[DecisionComplexMethod]").doesNotContain("[CyclomaticComplexMethod]")
+        assertThat(off.output + on.output).doesNotContain("suppressed")
     }
 
     @Test
