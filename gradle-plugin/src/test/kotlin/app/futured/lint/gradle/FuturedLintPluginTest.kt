@@ -172,6 +172,17 @@ class FuturedLintPluginTest {
         )
     }
 
+    @Test
+    fun `Konsist rules left on an old version fail the lint tasks`() {
+        writeProject(source = CLEAN_SOURCE, konsistVersion = "0.1.0")
+
+        val detekt = runner(CURRENT_GRADLE, "detekt").buildAndFail()
+
+        assertThat(detekt.output).contains(
+            ":konsistTest depends on app.futured.lint:konsist-rules:0.1.0, but app.futured.lint is $version.",
+        )
+    }
+
     @ParameterizedTest
     @ValueSource(strings = [OLDEST_GRADLE, CURRENT_GRADLE])
     fun `lintCheck fails while it skips a lint tool, also with the configuration cache`(gradleVersion: String) {
@@ -232,7 +243,8 @@ class FuturedLintPluginTest {
     }
 
     /**
-     * A one-module project with the plugin. [konsistModule] adds `:konsistTest`, which declares konsist-rules:
+     * A one-module project with the plugin. [konsistModule] adds `:konsistTest`, which declares konsist-rules
+     * in [konsistVersion]:
      * the plugin requires such a module, and it has no test class, so its tests don't run.
      * [lintCheckDependsOn] adds the template's `lintCheck` task with these dependencies.
      */
@@ -240,6 +252,7 @@ class FuturedLintPluginTest {
         source: String,
         pluginsBefore: String = "",
         konsistModule: Boolean = true,
+        konsistVersion: String = version,
         lintCheckDependsOn: String? = null,
     ) {
         write(
@@ -271,7 +284,7 @@ class FuturedLintPluginTest {
                 }
 
                 dependencies {
-                    testImplementation("app.futured.lint:konsist-rules:$version")
+                    testImplementation("app.futured.lint:konsist-rules:$konsistVersion")
                 }
                 """.trimIndent(),
             )

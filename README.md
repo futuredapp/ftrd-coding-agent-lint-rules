@@ -155,6 +155,7 @@ so this one module checks every other module, `commonMain` and `iosMain` include
    ```
 
    `konsist-rules` brings Konsist `1.0.0-beta.1` and the JUnit API with it.
+   Its version must be the plugin version, so a version bump can't leave it behind: the plugin fails while it differs.
 
 2. Add the module to `settings.gradle.kts` with `include(":konsistTest")` and create `konsistTest/build.gradle.kts`:
 
@@ -494,7 +495,7 @@ A project whose Xcode project is generated, for example by XcodeGen or Tuist, an
 A deleted line in `lintCheck`, or an old plugin id in it, would leave the build green with a tool skipped.
 So the plugin checks the tasks a build runs before the first one starts:
 
-- Whenever `futuredLintCheck` runs, a module must depend on `konsist-rules`, see [Konsist](#3-konsist).
+- Whenever `futuredLintCheck` runs, a module must depend on `konsist-rules`, in the plugin version, see [Konsist](#3-konsist).
 - When `lintCheck` runs, it must include `detekt` and `ktlintCheck` of every module with the plugin and `test` of the Konsist module.
 - A task left out on purpose with `-x`, as in `./gradlew lintCheck -x detekt`, is not required.
 - With `org.gradle.configureondemand=true`, Gradle configures only the modules a build needs, so `./gradlew :shared:ui:detekt` can't see the Konsist module.
