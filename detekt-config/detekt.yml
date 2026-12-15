@@ -72,7 +72,7 @@ style:
     ignoreAnnotated:
       - Composable
   ReturnCount:
-    # reason: `futured > ReturnCount`, the copy of this rule in detekt-rules, replaces it. Its settings are in detekt-rules/src/main/resources/config/config.yml.
+    # reason: `futured > ReturnCount`, the changed copy of this rule in detekt-rules, replaces it. Its settings are in detekt-rules/src/main/resources/config/config.yml.
     # A project changes them under `futured`. MovedReturnCountValidator fails the run on a value here that differs from these.
     active: false
     excludeGuardClauses: true
