@@ -84,6 +84,33 @@ class FuturedLintPluginTest {
     }
 
     @Test
+    fun `DecisionComplexMethod is off, and once on it follows the Suppress of detekt's CyclomaticComplexMethod`() {
+        val suppress = """
+            // reason: the test needs a suppressed finding
+            @Suppress("CyclomaticComplexMethod")
+        """.trimIndent()
+        writeProject(source = listOf(complexFunction("reported"), "", suppress, complexFunction("suppressed")).joinToString("\n"))
+
+        val off = runner(CURRENT_GRADLE, "detekt").buildAndFail()
+        write(
+            "config/lint-overrides.yml",
+            """
+            complexity:
+              CyclomaticComplexMethod:
+                active: false
+            futured:
+              DecisionComplexMethod:
+                active: true
+            """.trimIndent(),
+        )
+        val on = runner(CURRENT_GRADLE, "detekt").buildAndFail()
+
+        assertThat(off.output).contains("The function reported ", "[CyclomaticComplexMethod]").doesNotContain("[DecisionComplexMethod]")
+        assertThat(on.output).contains("The function reported ", "[DecisionComplexMethod]").doesNotContain("[CyclomaticComplexMethod]")
+        assertThat(off.output + on.output).doesNotContain("The function suppressed ")
+    }
+
+    @Test
     fun `a baseline written by detektBaseline hides the existing findings`() {
         writeProject(source = USE_CASE_SOURCE)
 
@@ -345,6 +372,9 @@ class FuturedLintPluginTest {
         write(".editorconfig", EditorconfigBlock.sync(null, File(teamEditorconfig).readText()).trimEnd())
         write(MAIN_SOURCE, source)
     }
+
+    /** One more `if` than the default limit of 14 allows, because the function itself counts as one. */
+    private fun complexFunction(name: String) = "fun $name(value: Int) {\n${"    if (value == 1) println()\n".repeat(14)}}"
 
     /** Writes a file with the final newline that ktlint requires. */
     private fun write(path: String, text: String) {

@@ -11,3 +11,24 @@ futured:
     excludes: ['**/test/**', '**/androidTest/**', '**/commonTest/**', '**/jvmTest/**', '**/androidUnitTest/**', '**/androidInstrumentedTest/**', '**/androidHostTest/**', '**/jsTest/**', '**/webTest/**', '**/iosTest/**']
   SuppressWithReason:
     active: true
+  # Off for now: it is a copy of detekt's own complexity>CyclomaticComplexMethod, which is on.
+  # Both would report the same function twice, so switch that one off when you switch this one on.
+  DecisionComplexMethod:
+    active: false
+    # An existing @Suppress("CyclomaticComplexMethod") also works on this rule.
+    aliases: ['CyclomaticComplexMethod']
+    allowedComplexity: 14
+    ignoreSingleWhenExpression: false
+    ignoreSimpleWhenEntries: false
+    ignoreNestingFunctions: false
+    ignoreLocalFunctions: false
+    nestingFunctions:
+      - 'also'
+      - 'apply'
+      - 'forEach'
+      - 'isNotNull'
+      - 'ifNull'
+      - 'let'
+      - 'run'
+      - 'use'
+      - 'with'
