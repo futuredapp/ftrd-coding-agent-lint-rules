@@ -11,3 +11,17 @@ futured:
     excludes: ['**/test/**', '**/androidTest/**', '**/commonTest/**', '**/jvmTest/**', '**/androidUnitTest/**', '**/androidInstrumentedTest/**', '**/androidHostTest/**', '**/jsTest/**', '**/webTest/**', '**/iosTest/**']
   SuppressWithReason:
     active: true
+  ReturnCount:
+    active: true
+    # detekt's own rule was `style > ReturnCount`, so a suppression that names its rule set keeps working.
+    aliases:
+      - 'style'
+      - 'style:ReturnCount'
+      - 'style.ReturnCount'
+    max: 2
+    excludedFunctions:
+      - 'equals'
+    excludeLabeled: false
+    excludeReturnFromLambda: true
+    # reason: otherwise early `?: return` guards push code into `?.let` chains just to stay under max.
+    excludeGuardClauses: true

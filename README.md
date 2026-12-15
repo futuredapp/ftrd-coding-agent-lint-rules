@@ -433,6 +433,16 @@ futured:
     nameSuffixes: ['UseCase', 'Case']
 ```
 
+`ReturnCount` is the Futured copy of detekt's rule, so its settings go under `futured`, not `style`.
+A setting left under `style` that differs from the team value fails detekt with the place to move it to.
+`active: false` there equals the team value, so detekt can't report it: switch the rule off under `futured`.
+
+```yaml
+futured:
+  ReturnCount:
+    max: 3 # reason: the parsers return early on each kind of token
+```
+
 ### Konsist
 
 The rules are test methods of `FuturedArchitectureTests`, so a project overrides them in Kotlin:
@@ -522,4 +532,5 @@ It also uses its default config, with no message, when it finds no `.swiftlint.y
 SwiftLint has no option to fail instead, so the [Run Script](#4-swiftlint) checks both.
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE), except for the files copied from [detekt](https://github.com/detekt/detekt), which are under the [Apache License 2.0](detekt-rules/src/main/resources/META-INF/licenses/detekt/LICENSE).
+Each of them names its source and what changed in it.
