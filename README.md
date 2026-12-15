@@ -522,4 +522,5 @@ It also uses its default config, with no message, when it finds no `.swiftlint.y
 SwiftLint has no option to fail instead, so the [Run Script](#4-swiftlint) checks both.
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE), except the files that are copied from [detekt](https://github.com/detekt/detekt).
+Those are under the [Apache License 2.0](detekt-rules/src/main/resources/META-INF/licenses/detekt/LICENSE), and the top of each one says so.
