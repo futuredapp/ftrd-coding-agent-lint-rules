@@ -54,6 +54,8 @@ A rule needs the team's agreement; without it, it isn't a rule.
 3. Ask the team in Slack. Link the pull request in the vote and the vote in the pull request.
 4. Merge when the vote agrees; otherwise close the pull request.
 
+A coding agent does steps 1 to 3 with the [`add-rule`](.claude/skills/add-rule/SKILL.md) skill: describe the rule and name a project to try it on.
+
 ## Add a rule
 
 ### Pick the tool
