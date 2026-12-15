@@ -135,7 +135,9 @@ class FuturedLintPlugin : Plugin<Project> {
                 excluded = gradle.startParameter.excludedTaskNames,
                 // By id, because each module may load the plugin in a classloader of its own.
                 lintModules = root.allprojects.filter { it.plugins.hasPlugin(PLUGIN_ID) }.map { it.path },
-                konsistModules = root.allprojects.filter { it.declaresKonsistRules(versions.group) }.map { it.path },
+                konsistModules = root.allprojects
+                    .mapNotNull { project -> project.konsistRulesVersions(versions.group)?.let { project.path to it } }
+                    .toMap(),
                 group = versions.group,
                 version = versions.version,
                 configureOnDemand = gradle.startParameter.isConfigureOnDemand,
@@ -144,8 +146,12 @@ class FuturedLintPlugin : Plugin<Project> {
         }
     }
 
-    private fun Project.declaresKonsistRules(group: String): Boolean = configurations.any { configuration ->
-        configuration.dependencies.any { it.group == group && it.name == LintGate.KONSIST_ARTIFACT }
+    /** The versions of konsist-rules this project declares, or null when it doesn't depend on konsist-rules. */
+    private fun Project.konsistRulesVersions(group: String): Set<String>? {
+        val dependencies = configurations.flatMap { configuration ->
+            configuration.dependencies.filter { it.group == group && it.name == LintGate.KONSIST_ARTIFACT }
+        }
+        return if (dependencies.isEmpty()) null else dependencies.mapNotNullTo(mutableSetOf()) { it.version }
     }
 
     private fun Project.configureDetekt(versions: FuturedLintVersions) {
