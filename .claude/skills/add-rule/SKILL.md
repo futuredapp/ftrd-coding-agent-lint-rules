@@ -69,10 +69,10 @@ Open a draft pull request into `main` with:
 
 ## 7. Draft the vote
 
-Write the Slack message for the user to post, in the language they talk to you in:
+Write the vote for the `#kmp` Slack channel, in the language the user talks to you in:
 
 ````
-🧹 *Lint rule: <rule id>*
+🧹 Lint rule: `<rule id>`
 <One sentence: what it reports and why.>
 PR: <link> · <N> findings in a real project
 
@@ -87,4 +87,9 @@ Vote with emoji
 
 When the rule has an option the team may set differently, such as a limit, give one numbered option per value instead of :one:.
 
-The run ends when the user has the message. When they send the link to the posted vote, put it in the pull request in place of `<link>`.
+The user sends the vote; you only prepare it:
+
+- With a Slack connector, find `#kmp` by name and save the message there as a draft, then give the user the channel link to review and send it.
+- Without one, or when Slack refuses the draft (for example, the user already has a draft in `#kmp`), give the user the message in the chat and say why.
+
+The run ends when the user has the draft or the message. When they send the link to the posted vote, put it in the pull request in place of `<link>`.
