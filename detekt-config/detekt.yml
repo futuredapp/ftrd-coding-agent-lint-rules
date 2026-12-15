@@ -75,8 +75,15 @@ style:
     active: true
     # reason: otherwise early `?: return` guards push code into `?.let` chains just to stay under max.
     excludeGuardClauses: true
+    # reason: detekt's 2 pushes a function with a few early exits into nested code. Guard clauses don't count either way.
+    max: 3
 
 complexity:
+  CyclomaticComplexMethod:
+    active: true
+    # reason: a `when` over a sealed type, such as a navigation host over its children, is a dispatch table:
+    # its arms are destinations, not branches. Arms with a block are still counted.
+    ignoreSimpleWhenEntries: true
   LongParameterList:
     active: true
     # Needs type resolution, see the note at the top.
@@ -90,6 +97,12 @@ complexity:
     allowedFunctionsPerClass: 25
     allowedFunctionsPerFile: 20
     allowedFunctionsPerObject: 20
+    # reason: previews are fixtures for the IDE, not code the app calls, and belong next to what they show.
+    ignoreAnnotatedFunctions:
+      - Preview
+    # reason: a function counts where it is declared. A navigator that implements the navigation of every screen
+    # in its host, or a component that implements its screen's actions, would otherwise grow past the limit by design.
+    ignoreOverridden: true
   LongMethod:
     active: true
     # reason: a Composable layout is one long function.
