@@ -44,6 +44,16 @@ because the [Run Script](README.md#4-swiftlint) fails the build on that message.
 
 To try it by hand, put the word anywhere in `sample/` and run `./gradlew -p sample check`, or add a bare TODO to `sample/iosApp` and run `swiftlint lint` there.
 
+## Propose a rule
+
+A rule needs the team's agreement; without it, it isn't a rule.
+
+1. Open a draft pull request with the rule, its tests and its row in [docs/rules.md](docs/rules.md), see [Add a rule](#add-a-rule).
+2. Try it on a real project with a `-SNAPSHOT`, see [Release](#release).
+   Write in the pull request how many findings it reports there, with one example.
+3. Ask the team in Slack. Link the pull request in the vote and the vote in the pull request.
+4. Merge when the vote agrees; otherwise close the pull request.
+
 ## Add a rule
 
 ### Pick the tool
