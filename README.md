@@ -42,16 +42,18 @@ Both are listed in [docs/rules.md](docs/rules.md). A new rule reaches a project 
 
 | Command | What it does | When |
 | --- | --- | --- |
-| `./gradlew lintCheck` | ktlint, detekt and Android Lint in every module, and Konsist. A task of the KMP template, not of the plugin | Before a pull request. The CI runs the same |
-| `./gradlew ktlintFormat` | Fixes what ktlint reports, where it can | When ktlint fails |
+| `./gradlew lintFormat` | Formats the Kotlin code with ktlint where it can, then runs `lintCheck` | Before a pull request |
+| `./gradlew lintCheck` | ktlint, detekt and Android Lint in every module, and Konsist. Changes no file. A task of the KMP template, not of the plugin | The CI runs it |
+| `./gradlew detekt`, `./gradlew ktlintCheck` or `./gradlew :konsistTest:test` | One tool only | While you fix a finding of that tool |
 | `./gradlew futuredLintSync` | Writes the team block into `.editorconfig` and the plugin version into the SwiftLint URL | After a version bump. `futuredLintCheck` says when |
-| `./gradlew :konsistTest:test` | Konsist only | While you fix a Konsist finding |
 | `./gradlew detektBaseline` | Writes the detekt baseline of every module | Once, when an existing project adopts the plugin |
 | `swiftlint lint` in `iosApp` | SwiftLint, which Xcode also runs on every build | While you fix a SwiftLint finding |
 
 The plugin's own checks need no command: they run before `detekt`, `ktlintCheck` and `check`, see [How it works](#how-it-works).
-A project without the template's `lintCheck` runs `./gradlew detekt ktlintCheck :konsistTest:test`.
-`-x <task>` leaves one task out of a run, for example `./gradlew lintCheck -x detekt`.
+`lintFormat` does not stop at what ktlint can't fix: `ktlintCheck` in `lintCheck` reports it.
+The CI runs `lintCheck` and not `lintFormat`, because a CI that formats the code would pass a pull request with unformatted code.
+A project without the template's `lintCheck` runs `./gradlew lintFormat detekt ktlintCheck :konsistTest:test`; there `lintFormat` only formats.
+`-x <task>` leaves one task out of a run, for example `./gradlew lintFormat -x detekt`.
 
 ## Set up
 
@@ -130,6 +132,8 @@ The plugin sets up:
 - A detekt baseline per module, when its file exists, see [Adopt it in an existing project](#adopt-it-in-an-existing-project).
 - `detektReportMerge` in the root project, which writes `build/reports/detekt/merged.xml`, for example for Danger.
 - `futuredLintSync` and `futuredLintCheck` in the root project, see [Team files](#team-files) and [Every lint tool runs](#every-lint-tool-runs).
+- `lintFormat` in the root project. It runs ktlint's format work in every module and then `lintCheck`, when the project has it.
+  detekt, ktlint's checks, Android Lint and the tests, Konsist included, wait until the formatting is done.
 
 ### 3. Konsist
 
@@ -155,6 +159,7 @@ so this one module checks every other module, `commonMain` and `iosMain` include
    ```
 
    `konsist-rules` brings Konsist `1.0.0-beta.1` and the JUnit API with it.
+   Its version must be the plugin version, so a version bump can't leave it behind: the plugin fails while it differs.
 
 2. Add the module to `settings.gradle.kts` with `include(":konsistTest")` and create `konsistTest/build.gradle.kts`:
 
@@ -494,7 +499,7 @@ A project whose Xcode project is generated, for example by XcodeGen or Tuist, an
 A deleted line in `lintCheck`, or an old plugin id in it, would leave the build green with a tool skipped.
 So the plugin checks the tasks a build runs before the first one starts:
 
-- Whenever `futuredLintCheck` runs, a module must depend on `konsist-rules`, see [Konsist](#3-konsist).
+- Whenever `futuredLintCheck` runs, a module must depend on `konsist-rules`, in the plugin version, see [Konsist](#3-konsist).
 - When `lintCheck` runs, it must include `detekt` and `ktlintCheck` of every module with the plugin and `test` of the Konsist module.
 - A task left out on purpose with `-x`, as in `./gradlew lintCheck -x detekt`, is not required.
 - With `org.gradle.configureondemand=true`, Gradle configures only the modules a build needs, so `./gradlew :shared:ui:detekt` can't see the Konsist module.

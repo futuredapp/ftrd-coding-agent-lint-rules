@@ -10,8 +10,10 @@ import org.gradle.api.Project
 import org.gradle.api.Task
 import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.tasks.TaskProvider
+import org.gradle.api.tasks.testing.Test
 import org.jlleitschuh.gradle.ktlint.KtlintExtension
 import org.jlleitschuh.gradle.ktlint.reporter.ReporterType
+import org.jlleitschuh.gradle.ktlint.tasks.KtLintFormatTask
 import java.io.File
 import java.util.Properties
 
@@ -25,6 +27,7 @@ import java.util.Properties
  * `iosApp/.swiftlint.yml`. `futuredLintSync` writes both for the plugin version, and `futuredLintCheck`
  * fails `check`, `detekt` and `ktlintCheck` while they differ from it.
  * The build also fails while it runs no Konsist rules, or while `lintCheck` skips a lint tool, see [LintGate].
+ * `lintFormat` formats the code with ktlint and then runs `lintCheck`, see [configureLintFormat].
  */
 class FuturedLintPlugin : Plugin<Project> {
 
@@ -50,7 +53,41 @@ class FuturedLintPlugin : Plugin<Project> {
         val versions = loadVersions()
         project.configureDetekt(versions)
         project.configureKtlint(versions)
+        project.configureLintFormat()
         project.configureTeamFiles(versions)
+    }
+
+    /**
+     * `lintFormat` in the root project formats the Kotlin code of every module with ktlint where it can,
+     * then runs `lintCheck` when the project has it. So one command fixes what ktlint can and reports the rest.
+     * It runs ktlint's format work and not `ktlintFormat`, which fails on what ktlint can't fix
+     * and would stop the build before the checks. `ktlintCheck` reports those findings.
+     *
+     * Every task that reads the sources waits for the formatting of every module: detekt, the ktlint checks,
+     * Android Lint and the tests, because the Konsist test reads the files of the whole repository.
+     * None of them is something formatting needs, so the order makes no cycle.
+     * The CI runs `lintCheck`, which changes no file.
+     */
+    private fun Project.configureLintFormat() {
+        val root = rootProject
+        if (FORMAT_TASK_NAME !in root.tasks.names) {
+            root.tasks.register(FORMAT_TASK_NAME) { task ->
+                task.group = "formatting"
+                task.description = "Formats the Kotlin code with ktlint where it can, then runs lintCheck when the project has it."
+                task.dependsOn(root.tasks.named { it == LintGate.TASK_NAME })
+            }
+            // By name, because each module may load ktlint-gradle in a classloader of its own.
+            val formatting = root.allprojects.map { project ->
+                project.tasks.named { it.startsWith(KTLINT_FORMAT_TASK_PREFIX) }
+            }
+            root.allprojects { project ->
+                project.tasks.withType(Test::class.java).configureEach { it.mustRunAfter(formatting) }
+                project.tasks.named { name -> SOURCE_READING_TASK_PREFIXES.any { name.startsWith(it) } }
+                    .configureEach { it.mustRunAfter(formatting) }
+            }
+        }
+        val format = tasks.withType(KtLintFormatTask::class.java)
+        root.tasks.named(FORMAT_TASK_NAME).configure { it.dependsOn(format) }
     }
 
     /**
@@ -98,7 +135,9 @@ class FuturedLintPlugin : Plugin<Project> {
                 excluded = gradle.startParameter.excludedTaskNames,
                 // By id, because each module may load the plugin in a classloader of its own.
                 lintModules = root.allprojects.filter { it.plugins.hasPlugin(PLUGIN_ID) }.map { it.path },
-                konsistModules = root.allprojects.filter { it.declaresKonsistRules(versions.group) }.map { it.path },
+                konsistModules = root.allprojects
+                    .mapNotNull { project -> project.konsistRulesVersions(versions.group)?.let { project.path to it } }
+                    .toMap(),
                 group = versions.group,
                 version = versions.version,
                 configureOnDemand = gradle.startParameter.isConfigureOnDemand,
@@ -107,8 +146,12 @@ class FuturedLintPlugin : Plugin<Project> {
         }
     }
 
-    private fun Project.declaresKonsistRules(group: String): Boolean = configurations.any { configuration ->
-        configuration.dependencies.any { it.group == group && it.name == LintGate.KONSIST_ARTIFACT }
+    /** The versions of konsist-rules this project declares, or null when it doesn't depend on konsist-rules. */
+    private fun Project.konsistRulesVersions(group: String): Set<String>? {
+        val dependencies = configurations.flatMap { configuration ->
+            configuration.dependencies.filter { it.group == group && it.name == LintGate.KONSIST_ARTIFACT }
+        }
+        return if (dependencies.isEmpty()) null else dependencies.mapNotNullTo(mutableSetOf()) { it.version }
     }
 
     private fun Project.configureDetekt(versions: FuturedLintVersions) {
@@ -225,6 +268,11 @@ class FuturedLintPlugin : Plugin<Project> {
     private companion object {
         const val PLUGIN_ID = "app.futured.lint"
         val GATED_TASKS = setOf("check", "detekt", "ktlintCheck")
+        const val FORMAT_TASK_NAME = "lintFormat"
+        const val KTLINT_FORMAT_TASK_PREFIX = "runKtlintFormatOver"
+
+        /** detekt, ktlint's check work and Android Lint, whose tasks all start with `lint`. */
+        val SOURCE_READING_TASK_PREFIXES = listOf("detekt", "runKtlintCheckOver", "lint")
         const val LEGACY_DETEKT_PLUGIN_ID = "io.gitlab.arturbosch.detekt"
         const val REPORT_MERGE_TASK = "detektReportMerge"
         const val OVERRIDES_PATH = "config/lint-overrides.yml"

@@ -7,15 +7,33 @@ class LintGateTest {
 
     @Test
     fun `a build without futuredLintCheck is not checked`() {
-        assertThat(problems(tasks = setOf(":app:assembleDebug"), konsistModules = emptyList())).isEmpty()
+        assertThat(problems(tasks = setOf(":app:assembleDebug"), konsistModules = emptyMap())).isEmpty()
     }
 
     @Test
     fun `a lint run without a Konsist module fails with the fix`() {
-        val problems = problems(tasks = setOf(":futuredLintCheck", ":app:detekt"), konsistModules = emptyList())
+        val problems = problems(tasks = setOf(":futuredLintCheck", ":app:detekt"), konsistModules = emptyMap())
 
         assertThat(problems).singleElement().asString()
             .contains("No module runs the Futured Konsist rules", "app.futured.lint:konsist-rules:1.0.0", "#3-konsist")
+    }
+
+    @Test
+    fun `Konsist rules in another version than the plugin fail with the fix`() {
+        val problems = problems(
+            tasks = setOf(":futuredLintCheck", ":app:detekt"),
+            konsistModules = mapOf(":konsistTest" to setOf("0.9.0")),
+        )
+
+        assertThat(problems).singleElement().asString().contains(
+            ":konsistTest depends on app.futured.lint:konsist-rules:0.9.0, but app.futured.lint is 1.0.0.",
+            "`version.ref = \"futuredLint\"`",
+        )
+    }
+
+    @Test
+    fun `Konsist rules without a version of their own are not checked`() {
+        assertThat(problems(tasks = COMPLETE, konsistModules = mapOf(":konsistTest" to emptySet()))).isEmpty()
     }
 
     @Test
@@ -68,8 +86,8 @@ class LintGateTest {
     fun `with configure on demand a module's own lint run does not need the Konsist module`() {
         val moduleRun = setOf(":futuredLintCheck", ":app:detekt")
 
-        assertThat(problems(tasks = moduleRun, konsistModules = emptyList(), configureOnDemand = true)).isEmpty()
-        assertThat(problems(tasks = moduleRun + ":lintCheck", konsistModules = emptyList(), configureOnDemand = true))
+        assertThat(problems(tasks = moduleRun, konsistModules = emptyMap(), configureOnDemand = true)).isEmpty()
+        assertThat(problems(tasks = moduleRun + ":lintCheck", konsistModules = emptyMap(), configureOnDemand = true))
             .anySatisfy { assertThat(it).contains("No module runs the Futured Konsist rules", "run its test from lintCheck") }
     }
 
@@ -77,7 +95,7 @@ class LintGateTest {
         tasks: Set<String>,
         excluded: List<String> = emptyList(),
         lintModules: List<String> = listOf(":app", ":shared:ui"),
-        konsistModules: List<String> = listOf(":konsistTest"),
+        konsistModules: Map<String, Set<String>> = mapOf(":konsistTest" to setOf("1.0.0")),
         configureOnDemand: Boolean = false,
     ) = LintGate.problems(tasks, excluded, lintModules, konsistModules, "app.futured.lint", "1.0.0", configureOnDemand)
 

@@ -4,7 +4,8 @@ package app.futured.lint.gradle
  * Makes sure a lint run includes every lint tool, so none drops out unnoticed:
  * a deleted line in `lintCheck` or a wrong plugin id would otherwise leave the build green with a tool skipped.
  *
- * Whenever `futuredLintCheck` runs, the project must have a module that runs the Futured Konsist rules.
+ * Whenever `futuredLintCheck` runs, the project must have a module that runs the Futured Konsist rules,
+ * in the plugin version: a version bump that leaves them behind would go unnoticed.
  * With configure on demand Gradle configures only the modules a build needs, so a module's own lint run
  * can't see the Konsist module; there the Konsist module is required only when `lintCheck` runs.
  * When `lintCheck` runs too, it must include `detekt` and `ktlintCheck` of every module with the plugin
@@ -29,14 +30,15 @@ internal object LintGate {
      * @param tasksToRun paths of the tasks the build runs.
      * @param excluded task names and paths given with `-x`.
      * @param lintModules paths of the projects that apply the plugin.
-     * @param konsistModules paths of the projects that depend on [KONSIST_ARTIFACT], among those configured.
+     * @param konsistModules paths of the projects that depend on [KONSIST_ARTIFACT], among those configured,
+     *   each with the versions it declares. A dependency without a version, such as one from a BOM, has none here.
      * @param configureOnDemand whether Gradle configures only the projects the build needs.
      */
     fun problems(
         tasksToRun: Set<String>,
         excluded: Collection<String>,
         lintModules: Collection<String>,
-        konsistModules: Collection<String>,
+        konsistModules: Map<String, Set<String>>,
         group: String,
         version: String,
         configureOnDemand: Boolean = false,
@@ -45,9 +47,12 @@ internal object LintGate {
         val problems = mutableListOf<String>()
         val lintCheckRuns = taskPath(ROOT, TASK_NAME) in tasksToRun
         if (konsistModules.isEmpty() && (lintCheckRuns || !configureOnDemand)) problems += missingKonsistModule(group, version)
+        konsistModules.forEach { (path, versions) ->
+            versions.filter { it != version }.forEach { problems += otherKonsistVersion(path, it, group, version) }
+        }
         if (lintCheckRuns) {
             val required = lintModules.flatMap { listOf(taskPath(it, DETEKT), taskPath(it, KTLINT)) } +
-                konsistModules.map { taskPath(it, TEST) }
+                konsistModules.keys.map { taskPath(it, TEST) }
             val missing = required.filter { it !in tasksToRun && !it.isExcludedBy(excluded) }
             if (missing.isNotEmpty()) problems += skippedTasks(missing)
         }
@@ -59,6 +64,12 @@ internal object LintGate {
             "Why: they are JUnit tests, so app.futured.lint can't run them; they run in the project's own test module. " +
             "Fix: add a JVM test module that depends on $group:$KONSIST_ARTIFACT:$version " +
             "with `class ArchitectureTest : FuturedArchitectureTests()`, and run its test from $TASK_NAME, see $README."
+
+    private fun otherKonsistVersion(path: String, konsistVersion: String, group: String, version: String) =
+        "${displayPath(path)} depends on $group:$KONSIST_ARTIFACT:$konsistVersion, but app.futured.lint is $version. " +
+            "Why: Konsist would check other rules than detekt, ktlint and SwiftLint, and a version bump would leave it behind. " +
+            "Fix: give $KONSIST_ARTIFACT the plugin's version, in gradle/libs.versions.toml with " +
+            "`version.ref = \"futuredLint\"`, see $README."
 
     private fun skippedTasks(missing: List<String>): String {
         val fixes = buildList {
@@ -76,6 +87,9 @@ internal object LintGate {
             "Fix: make $TASK_NAME depend on them: ${fixes.joinToString("; ")}. " +
             "To skip one on purpose, run with -x <task>."
     }
+
+    /** `:konsistTest` for a module, `The root project` for the root. */
+    private fun displayPath(projectPath: String) = if (projectPath == ROOT) "The root project" else projectPath
 
     /** `:detekt` in the root project, `:shared:ui:detekt` in a module. */
     private fun taskPath(projectPath: String, task: String) =
