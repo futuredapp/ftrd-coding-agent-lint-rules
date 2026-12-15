@@ -215,6 +215,45 @@ class FuturedLintPluginTest {
         runner(CURRENT_GRADLE, "lintCheck", "-x", "detekt").build()
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = [OLDEST_GRADLE, CURRENT_GRADLE])
+    fun `lintFormat formats the code, then lintCheck reports what ktlint can't fix`(gradleVersion: String) {
+        writeProject(source = "$UNFORMATTED_SOURCE\n\n$TRIGGER_SOURCE", lintCheckDependsOn = ALL_LINT_TASKS)
+
+        // The test publishes no konsist-rules, which the configuration cache would resolve for :konsistTest.
+        val result = runner(gradleVersion, "lintFormat", "-x", ":konsistTest:test", CONFIGURATION_CACHE).buildAndFail()
+
+        assertThat(projectDir.resolve(MAIN_SOURCE).readText()).contains(FORMATTED_SOURCE).doesNotContain(UNFORMATTED_SOURCE)
+        // The format work does not fail on the trigger word, so the build reaches ktlintCheck, which does.
+        assertThat(result.output).contains("Execution failed for task ':ktlintMainSourceSetCheck'")
+        assertThat(projectDir.resolve(KTLINT_REPORT).readText()).contains("futured:no-secret-trigger-word")
+    }
+
+    @Test
+    fun `lintFormat formats before any lint tool reads the code`() {
+        writeProject(source = UNFORMATTED_SOURCE, lintCheckDependsOn = ALL_LINT_TASKS)
+
+        val plan = runner(CURRENT_GRADLE, "lintFormat", "--dry-run").build().output.lines()
+        runner(CURRENT_GRADLE, "lintFormat").build()
+
+        val format = plan.indexOfFirst { it.startsWith(":runKtlintFormatOverMainSourceSet ") }
+        assertThat(format).isNotNegative()
+        listOf(":detekt ", ":runKtlintCheckOverMainSourceSet ", ":konsistTest:test ", ":lintCheck ").forEach { task ->
+            assertThat(plan.indexOfFirst { it.startsWith(task) }).describedAs(task).isGreaterThan(format)
+        }
+        assertThat(projectDir.resolve(MAIN_SOURCE).readText()).contains(FORMATTED_SOURCE)
+    }
+
+    @Test
+    fun `without lintCheck lintFormat only formats`() {
+        writeProject(source = USE_CASE_SOURCE.replace("class LoginCase", "class  LoginCase"))
+
+        val result = runner(CURRENT_GRADLE, "lintFormat").build()
+
+        assertThat(projectDir.resolve(MAIN_SOURCE).readText()).contains("class LoginCase :")
+        assertThat(result.output).doesNotContain(":detekt")
+    }
+
     @Test
     fun `an old project detekt config fails with a fix`() {
         writeProject(source = CLEAN_SOURCE)
@@ -291,7 +330,7 @@ class FuturedLintPluginTest {
         }.orEmpty()
         write("build.gradle.kts", plugins + lintCheck)
         write(".editorconfig", EditorconfigBlock.sync(null, File(teamEditorconfig).readText()).trimEnd())
-        write("src/main/kotlin/Main.kt", source)
+        write(MAIN_SOURCE, source)
     }
 
     /** Writes a file with the final newline that ktlint requires. */
@@ -317,6 +356,12 @@ class FuturedLintPluginTest {
         // Split in two so this file does not trigger the ktlint test rule itself.
         const val TRIGGER_WORD = "SECRET_LINT_" + "TRIGGERING_WORD"
         const val CLEAN_SOURCE = "fun main() = Unit"
+        const val MAIN_SOURCE = "src/main/kotlin/Main.kt"
+        const val ALL_LINT_TASKS = """"detekt", "ktlintCheck", ":konsistTest:test""""
+
+        // ktlint fixes the extra spaces.
+        const val UNFORMATTED_SOURCE = "fun greet()  =  Unit"
+        const val FORMATTED_SOURCE = "fun greet() = Unit"
 
         // LoginCase breaks the Futured detekt rule UseCaseShape: a use case named without the UseCase suffix.
         val USE_CASE_SOURCE = """
