@@ -45,6 +45,7 @@ including the list for a project that moves from its own setup.
   Keep only changes against the [team config](../detekt-config/detekt.yml): a key with the team's value is no override.
   Config-level keys such as `build.maxIssues` and `config.warningsAsErrors` don't move; the team config and the plugin set how detekt fails.
   detekt 2 renamed some keys; detekt fails on a key it doesn't know and names it.
+  A changed limit of `CyclomaticComplexMethod` moves to `futured` › `DecisionComplexMethod`, which replaces that rule, see [detekt overrides](../README.md#detekt).
 - Add the Konsist test module and run it from `lintCheck`, as in [Konsist](../README.md#3-konsist).
   The plugin fails every lint task while no module runs Konsist, so it comes in now; its findings wait for step 5.
 - In `lintCheck`, the detekt plugin id is `dev.detekt`, see [Every lint tool runs](../README.md#every-lint-tool-runs).

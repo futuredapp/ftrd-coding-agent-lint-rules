@@ -11,9 +11,8 @@ futured:
     excludes: ['**/test/**', '**/androidTest/**', '**/commonTest/**', '**/jvmTest/**', '**/androidUnitTest/**', '**/androidInstrumentedTest/**', '**/androidHostTest/**', '**/jsTest/**', '**/webTest/**', '**/iosTest/**']
   SuppressWithReason:
     active: true
-  # Off for now: detekt's own complexity>CyclomaticComplexMethod is on, and both would report the same function twice.
   DecisionComplexMethod:
-    active: false
-    # An existing @Suppress("CyclomaticComplexMethod") also works on this rule.
-    aliases: ['CyclomaticComplexMethod']
+    active: true
+    # It replaces detekt's complexity>CyclomaticComplexMethod, so each @Suppress written for that rule works on this one too.
+    aliases: ['CyclomaticComplexMethod', 'complexity:CyclomaticComplexMethod', 'complexity.CyclomaticComplexMethod']
     allowedComplexity: 14

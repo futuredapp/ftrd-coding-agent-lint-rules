@@ -433,6 +433,22 @@ futured:
     nameSuffixes: ['UseCase', 'Case']
 ```
 
+`DecisionComplexMethod` replaces detekt's `CyclomaticComplexMethod`, which the team config switches off.
+It allows a complexity of 14 in each function. Its message lists what it counted, and a project can change the limit:
+
+```yaml
+futured:
+  DecisionComplexMethod:
+    # reason: the team agreed on a stricter limit for this project
+    allowedComplexity: 12
+```
+
+- Delete an old override of `complexity` › `CyclomaticComplexMethod`, or move its limit here.
+  With `active: true` it switches detekt's rule back on, and both rules report the same function.
+- A `@Suppress("CyclomaticComplexMethod")` in the code works on the new rule too.
+- A baseline entry for `CyclomaticComplexMethod` does not, because a baseline uses the rule's own name.
+  Regenerate the baseline when you update, see [Update to a new version](#update-to-a-new-version).
+
 ### Konsist
 
 The rules are test methods of `FuturedArchitectureTests`, so a project overrides them in Kotlin:

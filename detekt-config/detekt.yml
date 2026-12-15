@@ -77,6 +77,8 @@ style:
     excludeGuardClauses: true
 
 complexity:
+  CyclomaticComplexMethod:
+    active: false # reason: futured>DecisionComplexMethod replaces it. It counts a flat `when` table as one decision, not one per arm.
   LongParameterList:
     active: true
     # Needs type resolution, see the note at the top.
