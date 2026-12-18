@@ -11,6 +11,21 @@ futured:
     excludes: ['**/test/**', '**/androidTest/**', '**/commonTest/**', '**/jvmTest/**', '**/androidUnitTest/**', '**/androidInstrumentedTest/**', '**/androidHostTest/**', '**/jsTest/**', '**/webTest/**', '**/iosTest/**']
   SuppressWithReason:
     active: true
+  ReturnCount:
+    active: true
+    # detekt's own rule was `style > ReturnCount`, so a suppression that names its rule set keeps working.
+    aliases:
+      - 'style'
+      - 'style:ReturnCount'
+      - 'style.ReturnCount'
+    max: 2
+    excludedFunctions:
+      - 'equals'
+    excludeLabeled: false
+    excludeReturnFromLambda: true
+    # reason: otherwise early returns push code into `?.let` chains just to stay under max.
+    # Ignores `if (…) return` without an `else` and `?: return`, directly in the function body or directly in a loop there.
+    excludeGuardClauses: true
   # Off for now: it is a copy of detekt's own complexity>CyclomaticComplexMethod, which is on.
   # Both would report the same function twice, so switch that one off when you switch this one on.
   DecisionComplexMethod:
