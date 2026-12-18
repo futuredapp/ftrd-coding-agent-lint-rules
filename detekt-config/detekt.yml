@@ -75,15 +75,8 @@ style:
     active: true
     # reason: otherwise early `?: return` guards push code into `?.let` chains just to stay under max.
     excludeGuardClauses: true
-    # reason: detekt's 2 pushes a function with a few early exits into nested code. Guard clauses don't count either way.
-    max: 3
 
 complexity:
-  CyclomaticComplexMethod:
-    active: true
-    # reason: a `when` over a sealed type, such as a navigation host over its children, is a dispatch table:
-    # its arms are destinations, not branches. Arms with a block are still counted.
-    ignoreSimpleWhenEntries: true
   LongParameterList:
     active: true
     # Needs type resolution, see the note at the top.
