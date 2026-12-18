@@ -149,14 +149,16 @@ so this one module checks every other module, `commonMain` and `iosMain` include
    # gradle/libs.versions.toml
    [versions]
    futuredLint = "0.3.3"
-   junit = "5.13.4"
+   junit5 = "5.13.4"
 
    [libraries]
    futured-lint-konsistRules = { module = "app.futured.lint:konsist-rules", version.ref = "futuredLint" }
-   junit-bom = { module = "org.junit:junit-bom", version.ref = "junit" }
+   junit-bom = { module = "org.junit:junit-bom", version.ref = "junit5" }
    junit-jupiter = { module = "org.junit.jupiter:junit-jupiter" }
    junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher" }
    ```
+
+   The version is `junit5`, because the KMP template already uses `junit` for the version of `androidx.test.ext:junit`.
 
    `konsist-rules` brings Konsist `1.0.0-beta.1` and the JUnit API with it.
    Its version must be the plugin version, so a version bump can't leave it behind: the plugin fails while it differs.
