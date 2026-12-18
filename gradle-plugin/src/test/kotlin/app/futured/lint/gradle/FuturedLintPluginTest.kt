@@ -1,6 +1,7 @@
 package app.futured.lint.gradle
 
 import org.assertj.core.api.Assertions.assertThat
+import org.gradle.testkit.runner.BuildResult
 import org.gradle.testkit.runner.GradleRunner
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -84,30 +85,73 @@ class FuturedLintPluginTest {
     }
 
     @Test
-    fun `DecisionComplexMethod is off, and once on it follows the Suppress of detekt's CyclomaticComplexMethod`() {
-        val suppress = """
-            // reason: the test needs a suppressed finding
-            @Suppress("CyclomaticComplexMethod")
-        """.trimIndent()
-        writeProject(source = listOf(complexFunction("reported"), "", suppress, complexFunction("suppressed")).joinToString("\n"))
+    fun `DecisionComplexMethod reports a complex function once, in place of detekt's CyclomaticComplexMethod`() {
+        writeProject(source = complexFunction("complex"))
 
-        val off = runner(CURRENT_GRADLE, "detekt").buildAndFail()
+        val findings = complexityFindings(runner(CURRENT_GRADLE, "detekt").buildAndFail())
+
+        assertThat(findings).singleElement().asString()
+            .contains("complex has complexity 15, the limit is 14: 14 if, 1 for the function itself.", "[DecisionComplexMethod]")
+    }
+
+    @Test
+    fun `DecisionComplexMethod follows every form of Suppress, also the ones written for detekt's rule`() {
+        val names = listOf(
+            "DecisionComplexMethod",
+            "futured:DecisionComplexMethod",
+            "CyclomaticComplexMethod",
+            "detekt:CyclomaticComplexMethod",
+            "complexity:CyclomaticComplexMethod",
+            "complexity.CyclomaticComplexMethod",
+            // Not an alias: it names the whole complexity rule set, so it doesn't silence our rule.
+            "complexity",
+        )
+        val functions = names.mapIndexed { index, name ->
+            """
+            // reason: the test needs a suppressed finding
+            @Suppress("$name")
+            """.trimIndent() + "\n" + complexFunction("suppressed$index")
+        }
+        writeProject(source = functions.joinToString("\n\n"))
+
+        val findings = complexityFindings(runner(CURRENT_GRADLE, "detekt").buildAndFail())
+
+        assertThat(findings).singleElement().asString().contains("suppressed${names.indexOf("complexity")} has complexity 15")
+    }
+
+    @Test
+    fun `a project can change the limit of DecisionComplexMethod`() {
+        writeProject(source = complexFunction("complex"))
+        write(
+            "config/lint-overrides.yml",
+            """
+            futured:
+              DecisionComplexMethod:
+                allowedComplexity: 15
+            """.trimIndent(),
+        )
+
+        runner(CURRENT_GRADLE, "detekt").build()
+    }
+
+    @Test
+    fun `a project can switch back to detekt's CyclomaticComplexMethod`() {
+        writeProject(source = complexFunction("complex"))
         write(
             "config/lint-overrides.yml",
             """
             complexity:
               CyclomaticComplexMethod:
-                active: false
+                active: true
             futured:
               DecisionComplexMethod:
-                active: true
+                active: false
             """.trimIndent(),
         )
-        val on = runner(CURRENT_GRADLE, "detekt").buildAndFail()
 
-        assertThat(off.output).contains("The function reported ", "[CyclomaticComplexMethod]").doesNotContain("[DecisionComplexMethod]")
-        assertThat(on.output).contains("The function reported ", "[DecisionComplexMethod]").doesNotContain("[CyclomaticComplexMethod]")
-        assertThat(off.output + on.output).doesNotContain("The function suppressed ")
+        val findings = complexityFindings(runner(CURRENT_GRADLE, "detekt").buildAndFail())
+
+        assertThat(findings).singleElement().asString().contains("The function complex ", "[CyclomaticComplexMethod]")
     }
 
     @Test
@@ -375,6 +419,10 @@ class FuturedLintPluginTest {
 
     /** One more `if` than the default limit of 14 allows, because the function itself counts as one. */
     private fun complexFunction(name: String) = "fun $name(value: Int) {\n${"    if (value == 1) println()\n".repeat(14)}}"
+
+    /** The findings of both complexity rules, as detekt prints them in the build output. */
+    private fun complexityFindings(result: BuildResult): List<String> =
+        result.output.lines().filter { it.startsWith("e: ") && it.endsWith("ComplexMethod]") }
 
     /** Writes a file with the final newline that ktlint requires. */
     private fun write(path: String, text: String) {

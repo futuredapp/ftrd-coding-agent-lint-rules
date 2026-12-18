@@ -5,7 +5,8 @@
  * Copyright 2016-2017 Artur Bosch & Contributors
  * Licensed under the Apache License, Version 2.0, see detekt-rules/src/main/resources/META-INF/licenses/detekt/LICENSE.
  *
- * Changed by Futured: the package, the class names, one long string split in two, and ktlint formatting.
+ * Changed by Futured: the package, the class names and ktlint formatting.
+ * The expected complexities, limits and messages follow our way to count, and the cases for the options we dropped are gone.
  */
 package app.futured.lint.detekt
 
@@ -90,26 +91,8 @@ class DecisionComplexMethodTest {
 
         @Test
         fun `counts three with nesting function 'forEach'`() {
-            val config = TestConfig(defaultAllowedComplexity, "ignoreNestingFunctions" to false)
+            val config = TestConfig(defaultAllowedComplexity)
             assertExpectedComplexityValue(code, config, expectedValue = 3)
-        }
-
-        @Test
-        fun `can ignore nesting functions like 'forEach'`() {
-            val config = TestConfig(defaultAllowedComplexity, "ignoreNestingFunctions" to true)
-            assertExpectedComplexityValue(code, config, expectedValue = 2)
-        }
-
-        @Test
-        fun `skips all if if the nested functions is empty`() {
-            val config = TestConfig(defaultAllowedComplexity, "nestingFunctions" to emptyList<String>())
-            assertExpectedComplexityValue(code, config, expectedValue = 2)
-        }
-
-        @Test
-        fun `skips 'forEach' as it is not specified`() {
-            val config = TestConfig(defaultAllowedComplexity, "nestingFunctions" to listOf("let", "apply", "also"))
-            assertExpectedComplexityValue(code, config, expectedValue = 2)
         }
     }
 
@@ -117,7 +100,7 @@ class DecisionComplexMethodTest {
     inner class `several complex methods` {
 
         val code = """
-            // reports 1 - only if ignoreSingleWhenExpression = false
+            // reports 1
             fun complexMethodWithSingleWhen1(i: Int) =
                 when (i) {
                     1 -> print("one")
@@ -126,7 +109,7 @@ class DecisionComplexMethodTest {
                     else -> print(i)
                 }
 
-            // reports 1 - only if ignoreSingleWhenExpression = false
+            // reports 1
             fun complexMethodWithSingleWhen2(i: Int) {
                 when (i) {
                     1 -> print("one")
@@ -136,7 +119,7 @@ class DecisionComplexMethodTest {
                 }
             }
 
-            // reports 1 - only if ignoreSingleWhenExpression = false
+            // reports 1
             fun complexMethodWithSingleWhen3(i: Int): String {
                 return when (i) {
                     1 -> "one"
@@ -146,7 +129,7 @@ class DecisionComplexMethodTest {
                 }
             }
 
-            // reports 1 - only if ignoreSingleWhenExpression = false
+            // reports 1
             fun complexMethodWithSingleWhen4(i: Int) = when (i) {
                 1 -> "one"
                 2 -> "two"
@@ -168,20 +151,8 @@ class DecisionComplexMethodTest {
         """.trimIndent()
 
         @Test
-        fun `does not report complex methods with a single when expression`() {
-            val config = TestConfig(
-                "allowedComplexity" to 4,
-                "ignoreSingleWhenExpression" to true,
-            )
-            val subject = DecisionComplexMethod(config)
-
-            assertThat(subject.lint(code)).singleElement()
-                .hasStartSourceLocation(SourceLocation(39, 5))
-        }
-
-        @Test
         fun `reports all complex methods`() {
-            val config = TestConfig("allowedComplexity" to 4)
+            val config = TestConfig("allowedComplexity" to 1)
             val subject = DecisionComplexMethod(config)
 
             val findings = subject.lint(code)
@@ -197,7 +168,7 @@ class DecisionComplexMethodTest {
 
         @Test
         fun `does not report function that has exactly the allowed complexity`() {
-            val config = TestConfig("allowedComplexity" to 6)
+            val config = TestConfig("allowedComplexity" to 3)
             val subject = DecisionComplexMethod(config)
 
             val code = """
@@ -219,9 +190,8 @@ class DecisionComplexMethodTest {
         }
 
         @Test
-        fun `does not trip for a reasonable amount of simple when entries when ignoreSimpleWhenEntries is true`() {
-            val config = TestConfig("ignoreSimpleWhenEntries" to true)
-            val subject = DecisionComplexMethod(config)
+        fun `does not trip for a reasonable amount of simple when entries`() {
+            val subject = DecisionComplexMethod(Config.empty)
             val code = """
                 fun f() {
                     val map = HashMap<Any, String>()
@@ -310,7 +280,9 @@ private fun assertExpectedComplexityValue(code: String, config: TestConfig, expe
     assertThat(findings).singleElement()
         .hasStartSourceLocation(SourceLocation(1, 5))
         .hasMessage(
-            "The function test appears to be too complex based on Cyclomatic Complexity (complexity: $expectedValue). " +
-                "The maximum allowed complexity for methods is set to '1'",
+            "test has complexity $expectedValue, the limit is 1: 2 loop, 1 for the function itself. " +
+                "Why: every point is one more path to follow when reading and to cover with a test. " +
+                "Fix: move a group of these decisions into a function with a telling name, " +
+                "or turn conditions on one value into a `when (value)` table, whose plain arms cost 1 together.",
         )
 }

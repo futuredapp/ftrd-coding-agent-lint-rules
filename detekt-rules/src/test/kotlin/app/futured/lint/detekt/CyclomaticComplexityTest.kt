@@ -5,7 +5,9 @@
  * Copyright 2016-2017 Artur Bosch & Contributors
  * Licensed under the Apache License, Version 2.0, see detekt-rules/src/main/resources/META-INF/licenses/detekt/LICENSE.
  *
- * Changed by Futured: the package, the class name, and ktlint formatting.
+ * Changed by Futured: the package, the class name and ktlint formatting.
+ * The counter takes one function instead of a file, the expected complexities follow our way to count,
+ * and the cases for the options we dropped are gone.
  */
 package app.futured.lint.detekt
 
@@ -30,9 +32,9 @@ class CyclomaticComplexityTest {
                 """
                     fun test() = null as? String ?: ""
                 """.trimIndent(),
-            )
+            ).getFunctionByName("test")
 
-            val actual = CyclomaticComplexity.calculate(code)
+            val actual = CyclomaticComplexity.calculate(code).complexity
 
             assertThat(actual).isEqualTo(defaultFunctionComplexity + 1)
         }
@@ -43,9 +45,9 @@ class CyclomaticComplexityTest {
                 """
                     fun test() = if (true || true && false) 1 else 0
                 """.trimIndent(),
-            )
+            ).getFunctionByName("test")
 
-            val actual = CyclomaticComplexity.calculate(code)
+            val actual = CyclomaticComplexity.calculate(code).complexity
 
             assertThat(actual).isEqualTo(defaultFunctionComplexity + 3)
         }
@@ -58,9 +60,9 @@ class CyclomaticComplexityTest {
                         var j = i
                         while(true) { // 1
                             if (j == 5) { // 1
-                                continue // 1
+                                continue
                             } else if (j == 2) { // 1
-                                break // 1
+                                break
                             } else {
                                 j += i
                             }
@@ -68,11 +70,11 @@ class CyclomaticComplexityTest {
                         println("finished")
                     }
                 """.trimIndent(),
-            )
+            ).getFunctionByName("test")
 
-            val actual = CyclomaticComplexity.calculate(code)
+            val actual = CyclomaticComplexity.calculate(code).complexity
 
-            assertThat(actual).isEqualTo(defaultFunctionComplexity + 5)
+            assertThat(actual).isEqualTo(defaultFunctionComplexity + 3)
         }
     }
 
@@ -85,39 +87,12 @@ class CyclomaticComplexityTest {
                     (1..10).forEach { println(it) }
                 }
             """.trimIndent(),
-        )
+        ).getFunctionByName("test")
 
         @Test
         fun `counts them by default`() {
             assertThat(
-                CyclomaticComplexity.calculate(code),
-            ).isEqualTo(defaultFunctionComplexity + 1)
-        }
-
-        @Test
-        fun `does not count them when ignored`() {
-            assertThat(
-                CyclomaticComplexity.calculate(code) {
-                    ignoreNestingFunctions = true
-                },
-            ).isEqualTo(defaultFunctionComplexity)
-        }
-
-        @Test
-        fun `does not count when forEach is not specified`() {
-            assertThat(
-                CyclomaticComplexity.calculate(code) {
-                    nestingFunctions = emptySet()
-                },
-            ).isEqualTo(defaultFunctionComplexity)
-        }
-
-        @Test
-        fun `counts them when forEach is specified`() {
-            assertThat(
-                CyclomaticComplexity.calculate(code) {
-                    nestingFunctions = setOf("forEach")
-                },
+                CyclomaticComplexity.calculate(code).complexity,
             ).isEqualTo(defaultFunctionComplexity + 1)
         }
     }
@@ -131,30 +106,21 @@ class CyclomaticComplexityTest {
                     return local(true)
                 }
             """.trimIndent(),
-        )
+        ).getFunctionByName("test")
 
         @Test
         fun `counts them by default`() {
             assertThat(
-                CyclomaticComplexity.calculate(code),
-            ).isEqualTo(defaultFunctionComplexity + 2)
-        }
-
-        @Test
-        fun `counts them as one when ignored`() {
-            assertThat(
-                CyclomaticComplexity.calculate(code) {
-                    ignoreLocalFunctions = true
-                },
+                CyclomaticComplexity.calculate(code).complexity,
             ).isEqualTo(defaultFunctionComplexity + 1)
         }
     }
 
     @Nested
-    inner class `ignoreSimpleWhenEntries is false` {
+    inner class `simple when branches` {
 
         @Test
-        fun `counts simple when branches as 1`() {
+        fun `counts simple when branches as 1 together`() {
             val function = compileContentForTest(
                 """
                     fun test() {
@@ -167,113 +133,30 @@ class CyclomaticComplexityTest {
                 """.trimIndent(),
             ).getFunctionByName("test")
 
-            val actual = CyclomaticComplexity.calculate(function) {
-                ignoreSimpleWhenEntries = false
-            }
-
-            assertThat(actual).isEqualTo(defaultFunctionComplexity + 3)
-        }
-
-        @Test
-        fun `counts block when branches as 1`() {
-            val function = compileContentForTest(
-                """
-                    fun test() {
-                        when (System.currentTimeMillis()) {
-                            0 -> {
-                                println("Epoch!")
-                            }
-                            1 -> println("1 past epoch.")
-                            else -> println("Meh")
-                        }
-                    }
-                """.trimIndent(),
-            ).getFunctionByName("test")
-
-            val actual = CyclomaticComplexity.calculate(function) {
-                ignoreSimpleWhenEntries = false
-            }
-
-            assertThat(actual).isEqualTo(defaultFunctionComplexity + 3)
-        }
-    }
-
-    @Nested
-    inner class `ignoreSimpleWhenEntries is true` {
-
-        @Test
-        fun `counts a when with only simple branches as 1`() {
-            val function = compileContentForTest(
-                """
-                    fun test() {
-                        when (System.currentTimeMillis()) {
-                            0 -> println("Epoch!")
-                            1 -> println("1 past epoch.")
-                            else -> println("Meh")
-                        }
-                    }
-                """.trimIndent(),
-            ).getFunctionByName("test")
-
-            val actual = CyclomaticComplexity.calculate(function) {
-                ignoreSimpleWhenEntries = true
-            }
+            val actual = CyclomaticComplexity.calculate(function).complexity
 
             assertThat(actual).isEqualTo(defaultFunctionComplexity + 1)
         }
 
         @Test
-        fun `does not count simple when branches`() {
+        fun `counts block when branches as 1 together`() {
             val function = compileContentForTest(
                 """
                     fun test() {
                         when (System.currentTimeMillis()) {
                             0 -> {
                                 println("Epoch!")
-                                println("yay")
                             }
-                            1 -> {
-                                println("1 past epoch!")
-                            }
+                            1 -> println("1 past epoch.")
                             else -> println("Meh")
                         }
                     }
                 """.trimIndent(),
             ).getFunctionByName("test")
 
-            val actual = CyclomaticComplexity.calculate(function) {
-                ignoreSimpleWhenEntries = true
-            }
+            val actual = CyclomaticComplexity.calculate(function).complexity
 
-            assertThat(actual).isEqualTo(defaultFunctionComplexity + 2)
-        }
-
-        @Test
-        fun `counts block when branches as 1`() {
-            val function = compileContentForTest(
-                """
-                    fun test() {
-                        when (System.currentTimeMillis()) {
-                            0 -> {
-                                println("Epoch!")
-                                println("yay!")
-                            }
-                            1 -> {
-                                println("1 past epoch.")
-                                println("yay?")
-                            }
-                            2 -> println("shrug")
-                            else -> println("Meh")
-                        }
-                    }
-                """.trimIndent(),
-            ).getFunctionByName("test")
-
-            val actual = CyclomaticComplexity.calculate(function) {
-                ignoreSimpleWhenEntries = true
-            }
-
-            assertThat(actual).isEqualTo(defaultFunctionComplexity + 2)
+            assertThat(actual).isEqualTo(defaultFunctionComplexity + 1)
         }
     }
 }

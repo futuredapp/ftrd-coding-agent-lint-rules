@@ -14,9 +14,10 @@ dependencies {
     testImplementation(libs.detekt.core)
     testImplementation(libs.detekt.test)
     testImplementation(libs.detekt.test.assertj)
-    // Only for DetektParityTest, which compares our copy of CyclomaticComplexMethod with the original.
-    testImplementation(libs.detekt.metrics)
+    // Only for DecisionComplexMethodCountingTest, which runs detekt's CyclomaticComplexMethod next to our rule.
+    // It needs detekt-metrics at runtime, and its POM doesn't say so.
     testImplementation(libs.detekt.rules.complexity)
+    testRuntimeOnly(libs.detekt.metrics)
 }
 
 mavenPublishing {

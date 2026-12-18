@@ -26,24 +26,8 @@ futured:
     # reason: otherwise early returns push code into `?.let` chains just to stay under max.
     # Ignores `if (…) return` without an `else` and `?: return`, directly in the function body or directly in a loop there.
     excludeGuardClauses: true
-  # Off for now: it is a copy of detekt's own complexity>CyclomaticComplexMethod, which is on.
-  # Both would report the same function twice, so switch that one off when you switch this one on.
   DecisionComplexMethod:
-    active: false
-    # An existing @Suppress("CyclomaticComplexMethod") also works on this rule.
-    aliases: ['CyclomaticComplexMethod']
+    active: true
+    # It replaces detekt's complexity>CyclomaticComplexMethod, so each @Suppress written for that rule works on this one too.
+    aliases: ['CyclomaticComplexMethod', 'complexity:CyclomaticComplexMethod', 'complexity.CyclomaticComplexMethod']
     allowedComplexity: 14
-    ignoreSingleWhenExpression: false
-    ignoreSimpleWhenEntries: false
-    ignoreNestingFunctions: false
-    ignoreLocalFunctions: false
-    nestingFunctions:
-      - 'also'
-      - 'apply'
-      - 'forEach'
-      - 'isNotNull'
-      - 'ifNull'
-      - 'let'
-      - 'run'
-      - 'use'
-      - 'with'
