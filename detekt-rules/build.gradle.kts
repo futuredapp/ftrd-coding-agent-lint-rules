@@ -14,6 +14,9 @@ dependencies {
     testImplementation(libs.detekt.core)
     testImplementation(libs.detekt.test)
     testImplementation(libs.detekt.test.assertj)
+    // Only for DetektParityTest, which compares our copy of CyclomaticComplexMethod with the original.
+    testImplementation(libs.detekt.metrics)
+    testImplementation(libs.detekt.rules.complexity)
 }
 
 mavenPublishing {

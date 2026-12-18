@@ -18,6 +18,7 @@ class FuturedRuleSetProvider : RuleSetProvider {
             ::UseCaseShape,
             ::SuppressWithReason,
             ::ReturnCount,
+            ::DecisionComplexMethod,
         ),
     )
 }

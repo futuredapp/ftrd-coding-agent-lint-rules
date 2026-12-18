@@ -18,10 +18,14 @@ class FuturedRuleSetProviderTest {
         .subConfig(ruleSet.id.value)
 
     @Test
-    fun `switches every rule on`() {
+    fun `switches every rule on but DecisionComplexMethod`() {
+        val rules = ruleSet.rules.keys.map { it.value }
+
         assertThat(config.valueOrNull<Boolean>("active")).isTrue()
-        assertThat(ruleSet.rules.keys.map { it.value }).containsExactlyInAnyOrder("UseCaseShape", "SuppressWithReason", "ReturnCount")
-        assertThat(ruleSet.rules.keys).allMatch { config.subConfig(it.value).valueOrNull<Boolean>("active") == true }
+        assertThat(rules).containsExactlyInAnyOrder("UseCaseShape", "SuppressWithReason", "ReturnCount", "DecisionComplexMethod")
+        // DecisionComplexMethod is off while detekt's own CyclomaticComplexMethod is on.
+        assertThat(rules - "DecisionComplexMethod").allMatch { config.subConfig(it).valueOrNull<Boolean>("active") == true }
+        assertThat(config.subConfig("DecisionComplexMethod").valueOrNull<Boolean>("active")).isFalse()
     }
 
     @Test
