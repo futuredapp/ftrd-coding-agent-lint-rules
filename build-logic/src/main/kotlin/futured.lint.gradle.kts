@@ -32,3 +32,8 @@ tasks.withType<Detekt>().configureEach {
         markdown.required.set(false)
     }
 }
+
+dependencies {
+    // The Futured rules of this repository, so it passes them too.
+    "detektPlugins"(project(":detekt-rules"))
+}

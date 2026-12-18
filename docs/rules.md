@@ -26,6 +26,7 @@ Konsist has no rules of its own; every Konsist rule here is a Futured one.
 | --- | --- |
 | [`UseCaseShape`](../detekt-rules/src/main/kotlin/app/futured/lint/detekt/UseCaseShape.kt) | A class whose supertype is `UseCase` or `FlowUseCase` ends with `UseCase`, holds no `var` and has no public function besides its overrides |
 | [`SuppressWithReason`](../detekt-rules/src/main/kotlin/app/futured/lint/detekt/SuppressWithReason.kt) | Every `@Suppress` has a reason, see [Suppressions and TODOs in the code](../README.md#suppressions-and-todos-in-the-code) |
+| [`ReturnCount`](../detekt-rules/src/main/kotlin/app/futured/lint/detekt/ReturnCount.kt) | A function has at most 2 `return`s. A `?: return` and an `if` without `else` that ends in a `return` don't count when they are directly in the function body or directly in a loop there. Labelled returns inside a lambda don't count either. A changed copy of detekt's `style` › `ReturnCount`, which the team config switches off |
 | [`DecisionComplexMethod`](../detekt-rules/src/main/kotlin/app/futured/lint/detekt/DecisionComplexMethod.kt) | A function has a complexity of at most 14, see [detekt overrides](../README.md#detekt) to change the limit. It replaces detekt's `CyclomaticComplexMethod`, which is off: a `when` table with plain arms costs 1, not 1 per arm, and `?: return` guards, jumps and plain scope functions are free. The KDoc lists every counted point |
 | `ForbiddenComment`, set in the team config | Every TODO and FIXME names its Jira ticket |
 
