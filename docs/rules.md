@@ -26,6 +26,7 @@ Konsist has no rules of its own; every Konsist rule here is a Futured one.
 | --- | --- |
 | [`UseCaseShape`](../detekt-rules/src/main/kotlin/app/futured/lint/detekt/UseCaseShape.kt) | A class whose supertype is `UseCase` or `FlowUseCase` ends with `UseCase`, holds no `var` and has no public function besides its overrides |
 | [`SuppressWithReason`](../detekt-rules/src/main/kotlin/app/futured/lint/detekt/SuppressWithReason.kt) | Every `@Suppress` has a reason, see [Suppressions and TODOs in the code](../README.md#suppressions-and-todos-in-the-code) |
+| [`ReturnCount`](../detekt-rules/src/main/kotlin/app/futured/lint/detekt/ReturnCount.kt) | A function has at most 2 `return`s. Guard clauses at its start and returns from a lambda don't count. A copy of detekt's `style` › `ReturnCount`, which the team config switches off |
 | `ForbiddenComment`, set in the team config | Every TODO and FIXME names its Jira ticket |
 
 ### Konsist
