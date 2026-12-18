@@ -90,6 +90,12 @@ complexity:
     allowedFunctionsPerClass: 25
     allowedFunctionsPerFile: 20
     allowedFunctionsPerObject: 20
+    # reason: previews are fixtures for the IDE, not code the app calls, and belong next to what they show.
+    ignoreAnnotatedFunctions:
+      - Preview
+    # reason: a function counts where it is declared. A navigator that implements the navigation of every screen
+    # in its host, or a component that implements its screen's actions, would otherwise grow past the limit by design.
+    ignoreOverridden: true
   LongMethod:
     active: true
     # reason: a Composable layout is one long function.

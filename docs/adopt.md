@@ -61,7 +61,6 @@ Green: `./gradlew futuredLintCheck` passes. Expect `ktlintCheck`, `detekt` and K
 
 Run `./gradlew --continue ktlintFormat` and commit the result alone. Then fix by hand what it can't, in a second commit.
 
-- A comment inside a `when` branch trips `blank-line-between-when-conditions`; move it above the branch or into it.
 - A file rename that `filename` asks for is fine. When the file has top-level declarations, its JVM class (`FooKt`) is renamed too:
   search the Swift code and Java callers for the old name.
 - On macOS a rename that only changes case leaves stale build outputs; run the next check with `--rerun-tasks`.
