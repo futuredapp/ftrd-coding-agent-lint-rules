@@ -3,7 +3,7 @@
  * Copyright 2016-2017 Artur Bosch & Contributors
  * Licensed under the Apache License, Version 2.0, see META-INF/licenses/detekt/LICENSE in src/main/resources and in the jar.
  *
- * Changed by Futured: the package and the formatting.
+ * Changed by Futured: the package, the formatting, and a late `if` or elvis guard clause is not flagged.
  */
 package app.futured.lint.detekt
 
@@ -161,10 +161,10 @@ class ReturnCountSpec {
         """.trimIndent()
 
         @Test
-        fun `should get flagged for an if condition guard clause which is not the first statement`() {
+        fun `should not get flagged for an if condition guard clause which is not the first statement`() {
             val findings = ReturnCount(TestConfig(EXCLUDE_GUARD_CLAUSES to true))
                 .lint(code)
-            assertThat(findings).hasSize(1)
+            assertThat(findings).isEmpty()
         }
     }
 
@@ -182,10 +182,10 @@ class ReturnCountSpec {
         """.trimIndent()
 
         @Test
-        fun `should get flagged for an ELVIS guard clause which is not the first statement`() {
+        fun `should not get flagged for an ELVIS guard clause which is not the first statement`() {
             val findings = ReturnCount(TestConfig(EXCLUDE_GUARD_CLAUSES to true))
                 .lint(code)
-            assertThat(findings).hasSize(1)
+            assertThat(findings).isEmpty()
         }
     }
 

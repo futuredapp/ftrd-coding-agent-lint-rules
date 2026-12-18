@@ -32,20 +32,20 @@ class FuturedRuleSetProviderTest {
     }
 
     @Test
-    fun `allows two returns, guard clauses aside`() {
+    fun `allows two returns, early returns aside`() {
         assertThat(returnCount(branches = 1)).isEmpty()
         assertThat(returnCount(branches = 2)).hasSize(1)
     }
 
-    /** Findings in a function with two guard clauses, a `when` with [branches] returns and a last return. */
+    /** Findings in a function with a `when` with [branches] returns, two early returns and a last return. */
     private fun returnCount(branches: Int): List<String> {
         val code = """
             fun f(number: Int?): Int {
-                val known = number ?: return 0
-                if (known < 0) return 0
-                when (known) {
+                when (number) {
                     ${(1..branches).joinToString("\n") { "$it -> return $it" }}
                 }
+                val known = number ?: return 0
+                if (known < 0) return 0
                 return 9
             }
         """.trimIndent()

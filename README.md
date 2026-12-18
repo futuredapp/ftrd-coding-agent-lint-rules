@@ -434,13 +434,14 @@ futured:
 ```
 
 `ReturnCount` is the Futured copy of detekt's rule, so its settings go under `futured`, not `style`.
+It allows early returns in more places than detekt, and counts returns that detekt misses, such as those in a `when` that sets the first `val`.
 A setting left under `style` that differs from the team value fails detekt with the place to move it to.
 `active: false` there equals the team value, so detekt can't report it: switch the rule off under `futured`.
 
 ```yaml
 futured:
   ReturnCount:
-    max: 3 # reason: the parsers return early on each kind of token
+    max: 3 # reason: the parsers return from a `when` on each kind of token
 ```
 
 ### Konsist
