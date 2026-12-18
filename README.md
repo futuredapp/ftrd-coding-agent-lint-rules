@@ -71,7 +71,7 @@ The plugin pins the lint tools, so the project must not declare its own versions
 detekt `2.0.0-alpha.8`, ktlint `1.8.0` through ktlint-gradle `14.2.0`, and the Futured rules at the plugin's version.
 It only adds lint tasks and puts nothing on the app's classpath, so the app's own libraries are not affected.
 
-The examples use version `0.3.2`; pick the latest from the [releases](https://github.com/futuredapp/ftrd-coding-agent-lint-rules/releases).
+The examples use version `0.3.3`; pick the latest from the [releases](https://github.com/futuredapp/ftrd-coding-agent-lint-rules/releases).
 `sample/` shows the whole setup.
 
 ### 1. Repositories
@@ -102,7 +102,7 @@ In a project with convention plugins or `buildSrc`, such as the KMP template, ap
 ```toml
 # gradle/libs.versions.toml
 [versions]
-futuredLint = "0.3.2"
+futuredLint = "0.3.3"
 
 [libraries]
 gradlePlugin-futuredLint = { module = "app.futured.lint:gradle-plugin", version.ref = "futuredLint" }
@@ -120,7 +120,7 @@ plugins {
 }
 ```
 
-Without convention plugins, apply it in each module with `id("app.futured.lint") version "0.3.2"`.
+Without convention plugins, apply it in each module with `id("app.futured.lint") version "0.3.3"`.
 
 The plugin sets up:
 
@@ -148,7 +148,7 @@ so this one module checks every other module, `commonMain` and `iosMain` include
    ```toml
    # gradle/libs.versions.toml
    [versions]
-   futuredLint = "0.3.2"
+   futuredLint = "0.3.3"
    junit = "5.13.4"
 
    [libraries]
@@ -239,7 +239,7 @@ ArchitectureTest > screen-has-component FAILED
 `swiftlint-config` is published from version `0.2.0` on:
 
 ```yaml
-parent_config: https://repo1.maven.org/maven2/app/futured/lint/swiftlint-config/0.3.2/swiftlint-config-0.3.2.yml
+parent_config: https://repo1.maven.org/maven2/app/futured/lint/swiftlint-config/0.3.3/swiftlint-config-0.3.3.yml
 # Every warning fails the build. SwiftLint ignores this key in a parent config, so it lives here.
 strict: true
 
