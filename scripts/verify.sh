@@ -102,6 +102,23 @@ KOTLIN
 printf 'struct TriggerProbe {}  \n' > "$SWIFT_PROBE"
 expect_failure "detekt" "MagicNumber" 1 sample_gradle :app:detekt
 expect_failure "detekt" "UseCaseShape" 1 sample_gradle :app:detekt
+# Rules that need type resolution. detekt runs them only in a task with the compile classpath, which detekt runs.
+cat > "$KOTLIN_PROBE" <<'KOTLIN'
+package app.futured.sample
+
+import kotlin.math.abs
+
+class TypeResolutionProbe {
+    private val unused = 1
+
+    private fun unusedFunction() = Unit
+
+    fun many(a: Int, b: Int, c: Int, d: Int, e: Int, f: Int, g: Int) = a + b + c + d + e + f + g
+}
+KOTLIN
+for rule in UnusedImport UnusedPrivateProperty UnusedPrivateFunction LongParameterList; do
+  expect_failure "detekt" "$rule" 1 sample_gradle :app:detekt
+done
 expect_failure "SwiftLint" "trailing_whitespace" 1 swiftlint_sample
 # A TODO without its Jira ticket and a suppression without its reason. The clean sample has both with them.
 cat > "$KOTLIN_PROBE" <<'KOTLIN'
