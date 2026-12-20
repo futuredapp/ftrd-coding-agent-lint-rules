@@ -37,9 +37,9 @@ ktlint_code_style = android_studio
 ij_kotlin_imports_layout = *,java.**,javax.**,kotlin.**,^
 # reason: no team style, one line and one parameter per line are both common.
 ktlint_standard_function-signature = disabled
-# reason: off until the team vote decides. It splits one-line `@SerialName("x") VALUE,` enum entries
-# and breaks an annotated type argument or lambda type over several lines.
-ktlint_standard_annotation = disabled
+# reason: an annotation inside a type, `List<@Serializable(with = …) Dto>`, stays on one line.
+# annotation otherwise splits it over five lines.
+ktlint_annotation_handle_annotations_with_parameters_same_as_annotations_without_parameters = Serializable
 # reason: a blank line between every branch of a multiline `when` spreads it out without making it clearer.
 ktlint_standard_blank-line-between-when-conditions = disabled
 # reason: the team voted for the ktlint_official layout, every class parameter on its own line, even a single one.
