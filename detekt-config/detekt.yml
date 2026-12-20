@@ -62,11 +62,6 @@ style:
     # reason: previews hold sample data.
     ignoreAnnotated:
       - Preview
-  DestructuringDeclarationWithTooManyEntries:
-    active: true
-    # reason: ConstraintLayout's `createRefs()` in a Composable is destructured into one reference per child.
-    ignoreAnnotated:
-      - Composable
   ReturnCount:
     # reason: `futured > ReturnCount`, the changed copy of this rule in detekt-rules, replaces it. Its settings are in detekt-rules/src/main/resources/config/config.yml.
     # A project changes them under `futured`. MovedReturnCountValidator fails the run on a value here that differs from these.
