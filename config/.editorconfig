@@ -34,8 +34,8 @@ ktlint_code_style = android_studio
 # reason: the import order of Optimize Imports in the IDE, which reads this key too.
 # android_studio sorts all imports alphabetically, so every file the IDE sorted would fail import-ordering.
 ij_kotlin_imports_layout = *,java.**,javax.**,kotlin.**,^
-# reason: in android_studio it joins a multiline parameter list into one line when it fits,
-# while Composables keep one parameter per line.
+# reason: the author picks one line or one parameter per line; parameter-list-wrapping still forbids a mix.
+# Functions with 2+ parameters are written both ways about equally, and android_studio would join every list that fits.
 ktlint_standard_function-signature = disabled
 # reason: off until the team vote decides. It splits one-line `@SerialName("x") VALUE,` enum entries
 # and breaks an annotated type argument or lambda type over several lines.
