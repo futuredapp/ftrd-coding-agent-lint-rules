@@ -6,8 +6,6 @@
 # Projects layer their own file after this one; keys in the project file win.
 #
 # Every key that differs from detekt's default says why with `# reason:`.
-# "not recorded" marks values taken from the KMP template without a known reason: add one, or remove the key.
-# https://github.com/futuredapp/ftrd-coding-agent-lint-rules/issues/15
 # Rules that need type resolution run in every JVM and Android compilation, not in code only iOS compiles.
 
 config:
@@ -20,7 +18,9 @@ config:
 naming:
   active: true
   MatchingDeclarationName:
-    active: false # reason: not recorded
+    # reason: a Compose file is named after its Composable, `Foo.kt` with `fun Foo()` and `class FooDefaults` or `FooState`.
+    # The rule ignores functions, so it would ask to name the file after the class.
+    active: false
   PackageNaming:
     active: true
     # reason: `_template` is the copy-paste screen scaffold from the KMP templates. ktlint skips it too.
@@ -31,8 +31,6 @@ naming:
     ignoreAnnotated:
       - Composable
       - Preview
-  TopLevelPropertyNaming:
-    constantPattern: '[A-Za-z][_A-Za-z0-9]*' # reason: not recorded
 
 style:
   active: true
@@ -51,7 +49,8 @@ style:
     allowedNames: '_|ignored|expected|serialVersionUID|commonMain|iosMain|androidMain|commonTest|iosTest|androidTest|debug|enterprise|release'
   UnusedPrivateFunction:
     active: true
-    # reason: a private preview is called only by the IDE. Composable: not recorded.
+    # reason: a private preview is called only by the IDE. Composable: a preview with only a multipreview annotation,
+    # such as `@PreviewLightDark`, has no `@Preview`.
     ignoreAnnotated:
       - Composable
       - Preview
@@ -65,7 +64,7 @@ style:
       - Preview
   DestructuringDeclarationWithTooManyEntries:
     active: true
-    # reason: not recorded
+    # reason: ConstraintLayout's `createRefs()` in a Composable is destructured into one reference per child.
     ignoreAnnotated:
       - Composable
   ReturnCount:
@@ -84,14 +83,20 @@ complexity:
       - Composable
   TooManyFunctions:
     active: true
-    # reason: not recorded
-    allowedFunctionsPerInterface: 25
-    allowedFunctionsPerClass: 25
+    # reason: a Compose screen file holds the screen, its private Composables and their previews.
     allowedFunctionsPerFile: 20
-    allowedFunctionsPerObject: 20
     # reason: previews are fixtures for the IDE, not code the app calls, and belong next to what they show.
+    # The list takes exact names, not patterns: `@Preview`, the androidx multipreviews and the ones Futured projects declare.
+    # A project with other multipreview names repeats this list with its own in its file: a list there replaces this one.
     ignoreAnnotatedFunctions:
       - Preview
+      - PreviewLightDark
+      - PreviewScreenSizes
+      - PreviewFontScale
+      - PreviewDynamicColors
+      - ScreenPreviews
+      - ComponentPreviews
+      - ThemePreviews
     # reason: a function counts where it is declared. A navigator that implements the navigation of every screen
     # in its host, or a component that implements its screen's actions, would otherwise grow past the limit by design.
     ignoreOverridden: true
