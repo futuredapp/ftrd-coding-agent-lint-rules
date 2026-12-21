@@ -167,6 +167,8 @@ class FuturedLintPlugin : Plugin<Project> {
         extensions.configure(DetektExtension::class.java) { detekt ->
             detekt.ignoreFailures.set(false)
             detekt.buildUponDefaultConfig.set(true)
+            // With type resolution a big module takes minutes on one thread.
+            detekt.parallel.set(true)
             detekt.source.setFrom(provider { sourceDirs() })
             detekt.config.setFrom(teamConfig)
             if (overrides.asFile.exists()) detekt.config.from(overrides)
@@ -174,11 +176,12 @@ class FuturedLintPlugin : Plugin<Project> {
             detekt.baseline.set(rootProject.layout.projectDirectory.file("$BASELINE_DIR/${baselineName()}.xml"))
         }
 
+        // The per-source-set and compilation tasks take their sources from the source set, which includes generated
+        // code: moko-resources' MR.kt, KSP output and BuildKonfig, which writes to build/buildkonfig.
+        // Matched on the absolute path, because each generated directory is a source root of its own.
+        val buildDir = layout.buildDirectory.get().asFile
         tasks.withType(Detekt::class.java).configureEach { task ->
-            // The per-source-set tasks take their sources from the source set, which includes generated code
-            // (moko-resources' MR.kt, KSP output). Matched on the absolute path,
-            // because each generated directory is a source root of its own.
-            task.exclude { it.file.invariantSeparatorsPath.contains(GENERATED_DIR) }
+            task.exclude { it.file.startsWith(buildDir) }
             task.reports { reports ->
                 reports.checkstyle.required.set(true)
                 reports.html.required.set(true)
@@ -187,17 +190,41 @@ class FuturedLintPlugin : Plugin<Project> {
             }
         }
         tasks.withType(DetektCreateBaselineTask::class.java).configureEach { task ->
-            task.exclude { it.file.invariantSeparatorsPath.contains(GENERATED_DIR) }
+            task.exclude { it.file.startsWith(buildDir) }
         }
 
-        // Only the plain `detekt` task gates the build: it runs without type resolution, on every source set.
+        // detekt 2 runs the rules that need type resolution only in its task for a compilation, such as
+        // `detektMain` or `detektMainAndroid`. `detekt` runs them, and itself checks only the files none of them
+        // checks, such as `iosMain`. They are finalizers, so one run reports every finding, each once.
+        val typeResolutionTasks = provider { tasks.withType(Detekt::class.java).filter { it.hasTypeResolution() } }
+        val typeResolutionSources = files(typeResolutionTasks.map { tasks -> tasks.map { it.source } })
         val merge = rootReportMergeTask()
         val detektTask = tasks.named("detekt", Detekt::class.java)
-        detektTask.configure { it.finalizedBy(merge) }
-        merge.configure { task ->
-            (task.property("input") as ConfigurableFileCollection)
-                .from(detektTask.map { it.reports.checkstyle.outputLocation })
+        detektTask.configure { task ->
+            task.exclude { it.file in typeResolutionSources }
+            task.finalizedBy(typeResolutionTasks, merge)
         }
+        tasks.named("detektBaseline", DetektCreateBaselineTask::class.java).configure { task ->
+            task.exclude { it.file in typeResolutionSources }
+            task.dependsOn(typeResolutionTasks.map { tasks -> tasks.map { "detektBaseline" + it.name.removePrefix("detekt") } })
+        }
+        // Plain paths, so the merge runs also when a detekt task fails. It merges the reports that exist.
+        merge.configure { task ->
+            (task.property("input") as ConfigurableFileCollection).from(
+                provider { (typeResolutionTasks.get() + detektTask.get()).map { it.reports.checkstyle.outputLocation.get().asFile } },
+            )
+            task.mustRunAfter(typeResolutionTasks, detektTask)
+        }
+    }
+
+    /**
+     * Whether this is detekt's task for a compilation, which has type resolution.
+     * In an Android app only the debug variants run, because each variant checks the same code.
+     */
+    private fun Detekt.hasTypeResolution(): Boolean {
+        if (name == "detekt" || name.endsWith("SourceSet")) return false
+        val androidApp = project.plugins.hasPlugin("com.android.application") || project.plugins.hasPlugin("com.android.library")
+        return !androidApp || name.contains("Debug")
     }
 
     /**
@@ -278,7 +305,6 @@ class FuturedLintPlugin : Plugin<Project> {
         const val OVERRIDES_PATH = "config/lint-overrides.yml"
         const val OLD_CONFIG_PATH = "config/detekt.yml"
         const val BASELINE_DIR = "config/detekt-baseline"
-        const val GENERATED_DIR = "/build/generated/"
         val SOURCE_DIR_NAMES = listOf("kotlin", "java")
     }
 }

@@ -8,8 +8,7 @@
 # Every key that differs from detekt's default says why with `# reason:`.
 # "not recorded" marks values taken from the KMP template without a known reason: add one, or remove the key.
 # https://github.com/futuredapp/ftrd-coding-agent-lint-rules/issues/15
-# Rules that need type resolution don't run yet, because the plugin runs detekt without it:
-# https://github.com/futuredapp/ftrd-coding-agent-lint-rules/issues/10
+# Rules that need type resolution run in every JVM and Android compilation, not in code only iOS compiles.
 
 config:
   validation: true
@@ -48,12 +47,10 @@ style:
         value: 'STOPSHIP'
   UnusedPrivateProperty:
     active: true
-    # Needs type resolution, see the note at the top.
     # reason: Gradle source sets and build types are declared as unused properties, `val commonMain by getting`.
     allowedNames: '_|ignored|expected|serialVersionUID|commonMain|iosMain|androidMain|commonTest|iosTest|androidTest|debug|enterprise|release'
   UnusedPrivateFunction:
     active: true
-    # Needs type resolution, see the note at the top.
     # reason: a private preview is called only by the IDE. Composable: not recorded.
     ignoreAnnotated:
       - Composable
@@ -82,7 +79,6 @@ complexity:
     active: false # reason: futured>DecisionComplexMethod replaces it. It counts a flat `when` table as one decision, not one per arm.
   LongParameterList:
     active: true
-    # Needs type resolution, see the note at the top.
     # reason: a Composable takes its state, modifier and callbacks as parameters.
     ignoreAnnotated:
       - Composable

@@ -71,6 +71,10 @@ The plugin pins the lint tools, so the project must not declare its own versions
 detekt `2.0.0-alpha.8`, ktlint `1.8.0` through ktlint-gradle `14.2.0`, and the Futured rules at the plugin's version.
 It only adds lint tasks and puts nothing on the app's classpath, so the app's own libraries are not affected.
 
+Type resolution loads the Kotlin compiler into the Gradle daemon.
+Give it at least `-XX:MaxMetaspaceSize=2g` in `org.gradle.jvmargs`:
+with 1g the KMP template's daemon ran out of Metaspace on a clean build.
+
 The examples use version `0.3.3`; pick the latest from the [releases](https://github.com/futuredapp/ftrd-coding-agent-lint-rules/releases).
 `sample/` shows the whole setup.
 
@@ -127,7 +131,11 @@ The plugin sets up:
 - detekt with the `futured` rule set and the team config on top of detekt's default config.
   It checks every `src/<source set>/kotlin` and `src/<source set>/java` folder, so tests, flavors and Kotlin in `src/main/java` too,
   and skips generated code. detekt's default config already leaves tests out of rules such as `MagicNumber`.
-  `./gradlew detekt` runs without type resolution, so the team config only uses rules that work without it.
+  `./gradlew detekt` checks with type resolution wherever detekt can, so rules such as `UnusedImport` and `LongParameterList` run.
+  It runs detekt's task for each JVM and Android compilation: `detektMain` and `detektTest` in a JVM module,
+  `detektMainAndroid` and `detektHostTestAndroid` in a Kotlin Multiplatform module, and in an Android app the variants of the `debug` build type.
+  Kotlin Native has no such task, so code that only iOS compiles, such as `iosMain`, is checked without type resolution.
+  Each file is checked once, and one run reports every finding.
 - ktlint with the `futured` rule set. It reads its config from `.editorconfig`.
 - A detekt baseline per module, when its file exists, see [Adopt it in an existing project](#adopt-it-in-an-existing-project).
 - `detektReportMerge` in the root project, which writes `build/reports/detekt/merged.xml`, for example for Danger.
@@ -309,7 +317,9 @@ An existing project will have findings on day one. Accept the existing ones and 
 1. ktlint: run `./gradlew ktlintFormat` once, in its own commit, and fix by hand what it cannot.
    Formatting needs no baseline.
 2. detekt: run `./gradlew detektBaseline`.
-   It writes `config/detekt-baseline/<module>.xml` for each module, for example `shared-ui.xml` for `:shared:ui`.
+   It writes `config/detekt-baseline/<module>.xml` for each module, for example `shared-ui.xml` for `:shared:ui`,
+   and next to it one file for each compilation that detekt checks with type resolution, such as `shared-ui-main.xml`.
+   A compilation without its own file reads the module file.
    Commit the files. From then on, findings listed there are ignored and a new finding fails the build.
    detekt keys a finding by rule, file name and the place in the code, such as `MagicNumber:Timeout.kt:4242`, not by line:
    moved lines and a renamed function still match, a changed place (`4242` to `4343`) is a new finding.

@@ -154,15 +154,65 @@ class FuturedLintPluginTest {
         assertThat(findings).singleElement().asString().contains("The function complex ", "[CyclomaticComplexMethod]")
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = [OLDEST_GRADLE, CURRENT_GRADLE])
+    fun `detekt runs the rules that need type resolution and reports each finding once`(gradleVersion: String) {
+        writeProject(source = TYPE_RESOLUTION_SOURCE)
+
+        val result = runner(gradleVersion, "detekt", CONFIGURATION_CACHE).buildAndFail()
+
+        assertThat(result.output).contains("Task :detektMain FAILED")
+        val findings = result.output.lines().filter { it.startsWith("e: ") }
+        assertThat(findings.map { it.substringAfterLast('[') }).containsExactlyInAnyOrder(
+            "UnusedImport]",
+            "UnusedPrivateProperty]",
+            "UnusedPrivateFunction]",
+            "LongParameterList]",
+            "MagicNumber]",
+        )
+        assertThat(projectDir.resolve("build/reports/detekt/merged.xml").readText()).contains("UnusedImport")
+    }
+
+    @Test
+    fun `detekt skips code generated into the build folder`() {
+        writeProject(source = CLEAN_SOURCE)
+        // BuildKonfig writes to build/buildkonfig, KSP and moko-resources to build/generated.
+        projectDir.resolve("build.gradle.kts").appendText(
+            """
+
+            kotlin.sourceSets.main { kotlin.srcDir("build/buildkonfig") }
+
+            """.trimIndent(),
+        )
+        write("build/buildkonfig/Constants.kt", "fun scale(value: Int): Int = value * 4242")
+
+        runner(CURRENT_GRADLE, "detekt").build()
+    }
+
     @Test
     fun `a baseline written by detektBaseline hides the existing findings`() {
-        writeProject(source = USE_CASE_SOURCE)
+        writeProject(source = "$TYPE_RESOLUTION_SOURCE\n\n$USE_CASE_SOURCE")
+        write("src/demo/kotlin/Demo.kt", "fun demo(value: Int): Int = value * 4242")
 
         runner(CURRENT_GRADLE, "detektBaseline").build()
         runner(CURRENT_GRADLE, "detekt").build()
 
+        // src/demo is in no compilation, so only the plain detekt task checks it.
         assertThat(projectDir.resolve("config/detekt-baseline/$PROJECT_NAME.xml").readText())
-            .contains("UseCaseShape")
+            .contains("Demo.kt").doesNotContain("UseCaseShape")
+        assertThat(projectDir.resolve("config/detekt-baseline/$PROJECT_NAME-main.xml").readText())
+            .contains("UseCaseShape", "UnusedImport").doesNotContain("Demo.kt")
+    }
+
+    @Test
+    fun `a module baseline from before type resolution still hides the findings of the main code`() {
+        writeProject(source = USE_CASE_SOURCE)
+        runner(CURRENT_GRADLE, "detektBaseline").build()
+        // Before, the module had one baseline file, which detektMain reads while it has none of its own.
+        val baselines = projectDir.resolve("config/detekt-baseline")
+        baselines.resolve("$PROJECT_NAME-main.xml").renameTo(baselines.resolve("$PROJECT_NAME.xml"))
+
+        runner(CURRENT_GRADLE, "detekt").build()
     }
 
     @Test
@@ -459,6 +509,19 @@ class FuturedLintPluginTest {
             interface UseCase<A, T>
 
             class LoginCase : UseCase<Unit, Unit>
+        """.trimIndent()
+
+        // Four findings only a task with type resolution reports, and MagicNumber, which every task reports.
+        val TYPE_RESOLUTION_SOURCE = """
+            import kotlin.math.abs
+
+            class TypeResolutionProbe {
+                private val unused = 1
+
+                private fun unusedFunction() = Unit
+
+                fun many(a: Int, b: Int, c: Int, d: Int, e: Int, f: Int, g: Int) = a + b + c + d + e + f + g * 4242
+            }
         """.trimIndent()
 
         val TRIGGER_SOURCE = """
