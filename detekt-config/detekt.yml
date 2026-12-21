@@ -79,6 +79,22 @@ complexity:
     active: false # reason: futured>DecisionComplexMethod replaces it. It counts a flat `when` table as one decision, not one per arm.
   LongParameterList:
     active: true
+    # reason: tests, the same folders detekt's default config skips for its test-heavy rules. A test helper sets up
+    # every state of a screen through its parameters.
+    # `*Component.kt`: a Component's constructor takes every use case of its screen from DI. Many Components go over
+    # the limit. That is known architecture debt, not something to fix in each pull request.
+    excludes:
+      - '**/test/**'
+      - '**/androidTest/**'
+      - '**/commonTest/**'
+      - '**/jvmTest/**'
+      - '**/androidUnitTest/**'
+      - '**/androidInstrumentedTest/**'
+      - '**/androidHostTest/**'
+      - '**/jsTest/**'
+      - '**/webTest/**'
+      - '**/iosTest/**'
+      - '**/*Component.kt'
     # reason: a Composable takes its state, modifier and callbacks as parameters.
     ignoreAnnotated:
       - Composable
