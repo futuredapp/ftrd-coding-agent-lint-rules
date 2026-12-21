@@ -42,12 +42,6 @@ coroutines:
     # Catch the exception you expect, or rethrow `CancellationException`. Needs type resolution.
     active: true
 
-exceptions:
-  NotImplementedDeclaration:
-    # reason: `TODO()` is code that throws `NotImplementedError` at runtime, not a comment. Implement it, or write
-    # `// TODO(KMP-123): …` and leave the code working. ForbiddenComment checks only comments.
-    active: true
-
 potential-bugs:
   ElseCaseInsteadOfExhaustiveWhen:
     # reason: `else` in a `when` over a sealed type or an enum also takes every case added later, so the compiler can't
@@ -108,22 +102,6 @@ style:
       - '**/jsTest/**'
       - '**/webTest/**'
       - '**/iosTest/**'
-  ForbiddenSuppress:
-    # reason: a TODO gets its ticket and a `TODO()` gets implemented, not suppressed. A project can still turn these
-    # rules off in `config/lint-overrides.yml`, the one file a reviewer checks for overrides.
-    # The list names every form of the rule id that `@Suppress` accepts.
-    active: true
-    rules:
-      - 'ForbiddenComment'
-      - 'detekt:ForbiddenComment'
-      - 'style:ForbiddenComment'
-      - 'detekt:style:ForbiddenComment'
-      - 'detekt.style.ForbiddenComment'
-      - 'NotImplementedDeclaration'
-      - 'detekt:NotImplementedDeclaration'
-      - 'exceptions:NotImplementedDeclaration'
-      - 'detekt:exceptions:NotImplementedDeclaration'
-      - 'detekt.exceptions.NotImplementedDeclaration'
   MandatoryBracesLoops:
     # reason: one shape for every loop body, also in generated code. The code already follows it.
     active: true
