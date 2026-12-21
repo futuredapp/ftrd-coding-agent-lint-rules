@@ -108,6 +108,17 @@ package app.futured.sample
 
 import kotlin.math.abs
 
+annotation class Composable
+
+annotation class ScreenPreviews
+
+@Composable
+private fun unusedComposable() = Unit
+
+@ScreenPreviews
+@Composable
+private fun screenPreview() = Unit
+
 class TypeResolutionProbe {
     private val unused = 1
 
@@ -119,6 +130,17 @@ KOTLIN
 for rule in UnusedImport UnusedPrivateProperty UnusedPrivateFunction LongParameterList; do
   expect_failure "detekt" "$rule" 1 sample_gradle :app:detekt
 done
+# The log is the last run's. The Composable and the preview are top level, as in a Compose file.
+# The IDE calls a private preview, so only the unused Composable is reported.
+if ! grep -q "unusedComposable" "$LOG"; then
+  cat "$LOG"
+  fail "detekt didn't report the private Composable that nothing calls"
+fi
+if grep -q "screenPreview" "$LOG"; then
+  cat "$LOG"
+  fail "detekt reported a private preview, which the IDE calls"
+fi
+echo "OK: detekt reported the unused private Composable, not the private preview"
 expect_failure "SwiftLint" "trailing_whitespace" 1 swiftlint_sample
 # A TODO without its Jira ticket and a suppression without its reason. The clean sample has both with them.
 cat > "$KOTLIN_PROBE" <<'KOTLIN'
