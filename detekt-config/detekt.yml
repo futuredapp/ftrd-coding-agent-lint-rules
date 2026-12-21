@@ -59,9 +59,10 @@ style:
     maxLineLength: 140 # reason: the team line length, the same as max_line_length in .editorconfig
   MagicNumber:
     active: true
-    # reason: previews hold sample data.
+    # reason: previews hold sample data. The pattern also matches a multipreview annotation,
+    # such as `@PreviewLightDark` or `@ScreenPreviews`, which a preview often has instead of `@Preview`.
     ignoreAnnotated:
-      - Preview
+      - '*Preview*'
   ReturnCount:
     # reason: `futured > ReturnCount`, the changed copy of this rule in detekt-rules, replaces it. Its settings are in detekt-rules/src/main/resources/config/config.yml.
     # A project changes them under `futured`. MovedReturnCountValidator fails the run on a value here that differs from these.
