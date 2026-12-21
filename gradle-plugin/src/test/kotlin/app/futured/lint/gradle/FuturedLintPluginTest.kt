@@ -468,7 +468,7 @@ class FuturedLintPluginTest {
     }
 
     /** One more `if` than the default limit of 14 allows, because the function itself counts as one. */
-    private fun complexFunction(name: String) = "fun $name(value: Int) {\n${"    if (value == 1) println()\n".repeat(14)}}"
+    private fun complexFunction(name: String) = "fun $name(value: Int) {\n${"    if (value == 1) value.inc()\n".repeat(14)}}"
 
     /** The findings of both complexity rules, as detekt prints them in the build output. */
     private fun complexityFindings(result: BuildResult): List<String> =

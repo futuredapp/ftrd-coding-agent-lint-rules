@@ -437,6 +437,16 @@ style:
     active: false # reason: legacy screens, fixed module by module
 ```
 
+`ElseCaseInsteadOfExhaustiveWhen` reports `else` in a `when` over an enum or a sealed type, so the compiler can point to every `when` a new case must handle.
+Where `else` really means "every other case", such as error codes from the server or a PIN pad's digits, list the type by its fully qualified name:
+
+```yaml
+potential-bugs:
+  ElseCaseInsteadOfExhaustiveWhen:
+    # reason: the app handles a few server error codes and shows a generic message for the rest
+    ignoredSubjectTypes: ['com.example.network.ErrorCode']
+```
+
 `UseCaseShape` matches the supertype by name, so it needs no type resolution, and it skips use cases that extend a project base class.
 A project with another naming scheme sets its suffixes in `config/lint-overrides.yml`:
 

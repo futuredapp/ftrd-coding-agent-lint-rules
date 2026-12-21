@@ -32,6 +32,22 @@ naming:
       - Composable
       - Preview
 
+coroutines:
+  GlobalCoroutineUsage:
+    # reason: work in `GlobalScope` outlives the screen and the component that started it, and nothing cancels it.
+    active: true
+  SuspendFunSwallowedCancellation:
+    # reason: `runCatching` and a catch-all around a suspend call also catch `CancellationException`,
+    # so a cancelled coroutine runs on, for example shows an error after the screen closed.
+    # Catch the exception you expect, or rethrow `CancellationException`. Needs type resolution.
+    active: true
+
+potential-bugs:
+  ElseCaseInsteadOfExhaustiveWhen:
+    # reason: `else` in a `when` over a sealed type or an enum also takes every case added later, so the compiler can't
+    # point to the places that must handle it. Needs type resolution.
+    active: true
+
 style:
   active: true
   AbstractClassCanBeConcreteClass:
@@ -67,6 +83,35 @@ style:
     # such as `@PreviewLightDark` or `@ScreenPreviews`, which a preview often has instead of `@Preview`.
     ignoreAnnotated:
       - '*Preview*'
+  DataClassShouldBeImmutable:
+    # reason: a `var` in a data class, such as a view state, changes without `copy` and without a new state for Compose.
+    active: true
+  ForbiddenMethodCall:
+    # reason: `print` and `println` write past the logger, and detekt's default list also bans
+    # `BigDecimal(Double)`, `BigDecimal(String)` and `measureTimeMillis`, each with its fix in the message.
+    active: true
+    # reason: a test may print what it checks, a playground test prints the API's responses.
+    excludes:
+      - '**/test/**'
+      - '**/androidTest/**'
+      - '**/commonTest/**'
+      - '**/jvmTest/**'
+      - '**/androidUnitTest/**'
+      - '**/androidInstrumentedTest/**'
+      - '**/androidHostTest/**'
+      - '**/jsTest/**'
+      - '**/webTest/**'
+      - '**/iosTest/**'
+  MandatoryBracesLoops:
+    # reason: one shape for every loop body, also in generated code. The code already follows it.
+    active: true
+  BracesOnIfStatements:
+    # reason: one shape for every `if`, also in generated code: braces on a multiline `if`, none on a one-line `if`.
+    # The code already follows it.
+    active: true
+  RedundantVisibilityModifier:
+    # reason: `public` is the default, so writing it says nothing.
+    active: true
   ReturnCount:
     # reason: `futured > ReturnCount`, the changed copy of this rule in detekt-rules, replaces it. Its settings are in detekt-rules/src/main/resources/config/config.yml.
     # A project changes them under `futured`. MovedReturnCountValidator fails the run on a value here that differs from these.
@@ -140,6 +185,26 @@ complexity:
   LongMethod:
     active: true
     # reason: a Composable layout is one long function.
+    ignoreAnnotated:
+      - Composable
+      - Preview
+    # reason: a test shows its whole input and every step. The same test folders as LargeClass.
+    excludes:
+      - '**/test/**'
+      - '**/androidTest/**'
+      - '**/commonTest/**'
+      - '**/jvmTest/**'
+      - '**/androidUnitTest/**'
+      - '**/androidInstrumentedTest/**'
+      - '**/androidHostTest/**'
+      - '**/jsTest/**'
+      - '**/webTest/**'
+      - '**/iosTest/**'
+  CognitiveComplexMethod:
+    # reason: it counts how hard a function is to read: each branch costs more the deeper it is nested.
+    # It finds deeply nested code that DecisionComplexMethod, which counts only the decisions, lets through.
+    active: true
+    # reason: every lambda adds a level, so a Compose layout scores high without hard logic. LongMethod skips it too.
     ignoreAnnotated:
       - Composable
       - Preview
