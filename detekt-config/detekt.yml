@@ -79,8 +79,14 @@ complexity:
       - Composable
   TooManyFunctions:
     active: true
+    # reason: the KMP architecture. A screen's `Actions` interface and its Component grow with the screen's actions,
+    # a Navigation interface with its routes, an API interface with its endpoints.
+    allowedFunctionsPerInterface: 25
+    allowedFunctionsPerClass: 25
     # reason: a Compose screen file holds the screen, its private Composables and their previews.
     allowedFunctionsPerFile: 20
+    # reason: a mapping object holds a function for each type it maps.
+    allowedFunctionsPerObject: 20
     # reason: previews are fixtures for the IDE, not code the app calls, and belong next to what they show.
     # The list takes exact names, not patterns: `@Preview`, the androidx multipreviews and the ones Futured projects declare.
     # A project with other multipreview names repeats this list with its own in its file: a list there replaces this one.
