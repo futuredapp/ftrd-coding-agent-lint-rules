@@ -51,10 +51,11 @@ style:
     allowedNames: '_|ignored|expected|serialVersionUID|commonMain|iosMain|androidMain|commonTest|iosTest|androidTest|debug|enterprise|release'
   UnusedPrivateFunction:
     active: true
-    # reason: a private preview is called only by the IDE. Composable: not recorded.
+    # reason: a private preview is called only by the IDE. The pattern also matches a multipreview annotation,
+    # such as `@PreviewLightDark` or `@ScreenPreviews`, which a preview often has instead of `@Preview`.
+    # A private Composable that nothing calls is reported.
     ignoreAnnotated:
-      - Composable
-      - Preview
+      - '*Preview*'
   MaxLineLength:
     active: true
     maxLineLength: 140 # reason: the team line length, the same as max_line_length in .editorconfig
