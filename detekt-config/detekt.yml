@@ -36,6 +36,10 @@ naming:
 
 style:
   active: true
+  AbstractClassCanBeConcreteClass:
+    # reason: a base class such as `AppComponent`, `ScreenComponent` or a test robot is abstract so that nobody creates
+    # it directly, also without abstract members.
+    active: false
   ForbiddenComment:
     active: true
     # reason: a TODO or FIXME names its Jira ticket, `TODO(KMP-123): …`, so it is tracked and does not stay forever.
@@ -77,6 +81,21 @@ style:
 complexity:
   CyclomaticComplexMethod:
     active: false # reason: futured>DecisionComplexMethod replaces it. It counts a flat `when` table as one decision, not one per arm.
+  LargeClass:
+    active: true
+    # reason: a test class is a list of cases. Splitting it doesn't make a case easier to read.
+    # The folders are the ones detekt's default config skips for its test-heavy rules.
+    excludes:
+      - '**/test/**'
+      - '**/androidTest/**'
+      - '**/commonTest/**'
+      - '**/jvmTest/**'
+      - '**/androidUnitTest/**'
+      - '**/androidInstrumentedTest/**'
+      - '**/androidHostTest/**'
+      - '**/jsTest/**'
+      - '**/webTest/**'
+      - '**/iosTest/**'
   LongParameterList:
     active: true
     # reason: tests, the same folders detekt's default config skips for its test-heavy rules. A test helper sets up
@@ -117,3 +136,15 @@ complexity:
     ignoreAnnotated:
       - Composable
       - Preview
+    # reason: a test shows its whole input and every step. The same test folders as LargeClass.
+    excludes:
+      - '**/test/**'
+      - '**/androidTest/**'
+      - '**/commonTest/**'
+      - '**/jvmTest/**'
+      - '**/androidUnitTest/**'
+      - '**/androidInstrumentedTest/**'
+      - '**/androidHostTest/**'
+      - '**/jsTest/**'
+      - '**/webTest/**'
+      - '**/iosTest/**'
