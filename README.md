@@ -194,10 +194,11 @@ so this one module checks every other module, `commonMain` and `iosMain` include
        // Konsist holds the whole codebase in memory, which outgrows the 512 MB default in a large project.
        maxHeapSize = "1g"
        // Konsist reads the source files of the other modules. Declare them, or the test stays UP-TO-DATE after they change.
+       // Konsist skips hidden folders such as .claude or .worktrees, which can hold worktrees with copies of the code.
        inputs.files(
            fileTree(rootDir) {
                include("**/*.kt", "**/*.kts")
-               exclude("**/build/**", "**/.gradle/**")
+               exclude("**/build/**", "**/.*/**")
            },
        ).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("konsistSources")
        testLogging {
