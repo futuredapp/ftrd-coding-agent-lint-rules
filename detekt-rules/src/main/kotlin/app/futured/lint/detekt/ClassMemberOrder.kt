@@ -182,7 +182,9 @@ private class ClassLayout(
         separated = order.separatedOverloads(moves.blocksAfter)
         val lateEntryPoint = entryPoint.takeIf { !isEntryPointFirst }
         val unplaced = functions - arrangement.members.flatMap { it.functions }.toSet() - setOfNotNull(lateEntryPoint)
-        val plan = MemberPlan(moves, regions, order, separated, content, unplaced, lateEntryPoint)
+        val interfaceOverrides = unplaced.filter { contracts.ownerOf(it) is OverrideOwner.Interface }
+        val overloads = Overloads(functions)
+        val plan = MemberPlan(moves, regions, order, separated, content, unplaced, interfaceOverrides, overloads, lateEntryPoint)
         initialization = Initialization(arrangement)
         fixes = MemberFixes(names, regions, moves, plan)
     }
@@ -222,11 +224,13 @@ private class ClassLayout(
     }
 
     private fun members(leadingHelpers: Set<KtNamedFunction>): List<Member> {
+        // One member for all entries, because they always stand together.
+        val lastEntry = body.declarations.lastOrNull { it is KtEnumEntry }
         val others = body.declarations.mapNotNull { declaration ->
             when (declaration) {
                 is KtProperty, is KtClassInitializer -> Section.INITIALIZATION
                 is KtSecondaryConstructor -> Section.CONSTRUCTORS
-                is KtEnumEntry -> null
+                is KtEnumEntry -> Section.ENUM_ENTRIES.takeIf { declaration == lastEntry }
                 is KtObjectDeclaration -> if (declaration.isCompanion()) Section.COMPANION else Section.NESTED_TYPES
                 is KtClassOrObject -> Section.NESTED_TYPES
                 else -> null

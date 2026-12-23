@@ -24,9 +24,9 @@ internal class Arrangement(
         val lastInitialization = members.lastOrNull { it.section == Section.INITIALIZATION }
         // Properties and init blocks stay, so everything else above the last one has to move.
         val (splitting, rest) = members
-            .partition { it.section != Section.INITIALIZATION && lastInitialization != null && it.isBefore(lastInitialization) }
+            .partition { it.section > Section.INITIALIZATION && lastInitialization != null && it.isBefore(lastInitialization) }
         splitInitialization = splitting
-        betweenFunctions = rest.filter { it.section != Section.INITIALIZATION }
+        betweenFunctions = rest.filter { it.section > Section.INITIALIZATION }
             .mapNotNull { member -> members.find { it.misplaces(member) }?.let { member to it } }
             .toMap()
         val free = rest - betweenFunctions.keys
@@ -93,6 +93,8 @@ internal enum class Section(
     /** What a region in this section holds. */
     val functions: String = "public",
 ) {
+    /** They have to come first, so they never move. */
+    ENUM_ENTRIES(null),
     INITIALIZATION("a property"),
     CONSTRUCTORS(null),
     ENTRY_POINT("the entry point"),

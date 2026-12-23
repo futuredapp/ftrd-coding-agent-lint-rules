@@ -6,6 +6,7 @@ import app.futured.lint.detekt.layout.RegionContentProblem
 import app.futured.lint.detekt.layout.Regions
 import app.futured.lint.detekt.layout.SeparatedOverload
 import org.jetbrains.kotlin.psi.KtDeclaration
+import org.jetbrains.kotlin.psi.KtEnumEntry
 import org.jetbrains.kotlin.psi.KtNamedFunction
 
 /** Writes the parts of a [MemberPlan] as fixes: what has to move, where it goes, and which regions that empties. */
@@ -75,11 +76,20 @@ internal class MemberFixes(
         return "move ${names.shown(problem.functions)} below ${names.shown(anchor)}${deletion(problem.functions, anchor)}"
     }
 
-    /** Above the whole region around the [first] function, unless [function] is in it too. */
+    /**
+     * Above the whole region around the [first] function, unless [function] is in it too.
+     * When a property or a constructor stands below that, the two change places.
+     * Then the place next to what stays is right before that and after it.
+     */
     fun moveToTop(function: KtNamedFunction, first: KtNamedFunction): String {
-        val region = regions.pathTo(first).find { function !in it }
-        val top = region?.let { names.shown(it) } ?: names.shown(first)
         val place = checkNotNull(plan.placeOf(function))
+        val state = arrangement.members.filter { it.section <= Section.CONSTRUCTORS && it.first !in plan.raised.all() }
+        val region = regions.pathTo(first).find { function !in it }
+        if (state.any { it.offset > (region?.start ?: first).textOffset }) {
+            return "move ${names.shown(function)} ${places.shown(place)}${places.makeRoom(place, function)}" +
+                deletion(listOf(function) + place.leaving, place.anchor.target as? KtDeclaration)
+        }
+        val top = region?.let { names.shown(it) } ?: names.shown(first)
         // The first function can go down itself. Then the one that stays marks the place too.
         val staying = place.anchor.takeIf { it.isAbove && it.target != null }?.let { places.shownTarget(it) }
         val direct = if (place.isDirect) "directly " else ""
@@ -122,10 +132,14 @@ internal class MemberFixes(
      */
     private fun raiseInitialization(member: Member, alsoRaised: List<Member> = emptyList()): String {
         val late = initialization.below(member).map { it.first }
-        val early = arrangement.inPlace.lastOrNull { it.section == Section.INITIALIZATION && it.isBefore(member) }?.first
+        val early = arrangement.inPlace.lastOrNull { it.section <= Section.INITIALIZATION && it.isBefore(member) }?.first
         val first = names.shown(late.first())
         val what = if (late.size == 1) first else "the ${late.size} properties and `init` blocks from $first on, in their order,"
-        val target = if (early == null) "to the top of the class" else "up to the other properties"
+        val target = when (early) {
+            null -> "to the top of the class"
+            is KtEnumEntry -> "up, directly below ${names.shown(early)}"
+            else -> "up to the other properties"
+        }
         val order = if (initialization.isIn(late)) ", which keeps the order of the initialization" else ""
         val constructors = (alsoRaised + arrangement.inPlace.filter { it.section == Section.CONSTRUCTORS && member.isBefore(it) })
             .map { it.first }
@@ -145,7 +159,7 @@ internal class MemberFixes(
     private fun moveInRegion(move: Move): String {
         val anchor = move.anchor.first
         val region = checkNotNull(move.member.region)
-        val state = arrangement.members.filter { it.section == Section.INITIALIZATION }.map { it.first }
+        val state = arrangement.members.filter { it.section <= Section.INITIALIZATION }.map { it.first }
         val between = plan.goingAbove(region)
         if (between.isNotEmpty()) {
             val inside = state.filter { it in region }
@@ -210,7 +224,7 @@ internal class MemberFixes(
         val region = member.region ?: return names.shown(member.declarations)
         val inside = arrangement.members.filter { it != member && it.first in region }
         // The properties that move up to one in this region stay with it.
-        val late = if (plan.raised.isNeeded && inside.any { it.section == Section.INITIALIZATION }) {
+        val late = if (plan.raised.isNeeded && inside.any { it.section <= Section.INITIALIZATION }) {
             plan.raised.all().filter { it !in region }
         } else {
             emptyList()

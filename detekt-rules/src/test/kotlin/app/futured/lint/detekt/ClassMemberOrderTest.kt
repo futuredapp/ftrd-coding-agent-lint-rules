@@ -1678,6 +1678,83 @@ class ClassMemberOrderTest {
     @Nested
     inner class PrintedFixes {
         @Test
+        fun `speaks of interface overrides only when an interface surely declares one`() {
+            val body = """
+                override fun onOpen() = help()
+                private fun help() = Unit
+                override fun onClose() = trim()
+                private fun trim() = Unit
+                internal fun sync() = 1
+            """
+
+            val message = untyped("class A : Missing {\n${body.trimIndent()}\n}").single().message
+
+            assertThat(message).endsWith("Fix: move `sync()` above `help()`.")
+        }
+
+        @Test
+        fun `names no order for extensions of different receivers but one for overloads`() {
+            val body = """
+                fun String.map(id: Int) = id
+                fun Int.map(id: Long) = id
+                fun String.map(id: Boolean) = id
+                val state = 1
+            """
+
+            assertThat(messages("class A {\n${body.trimIndent()}\n}").map { it.substringAfter("Fix: ").substringBefore(". Or") }.distinct())
+                .containsExactlyInAnyOrder(
+                    "move `String.map(Int)` directly below `state`",
+                    "move `Int.map(Long)` directly below `state`, after `String.map(Int)` and `String.map(Boolean)`, which also go there",
+                    "move `String.map(Boolean)` directly below `state`, after `String.map(Int)`, which also goes there",
+                    "move `String.map(Boolean)` directly below `state`, after `String.map(Int)`, which also goes there.",
+                )
+        }
+
+        @Test
+        fun `counts no private overload among the public functions`() {
+            val body = """
+                fun load() = 1
+                fun save() = 1
+                fun find() = 1
+                fun sync() = 1
+                private fun sync(id: Int) = id
+                class Args
+                val state = 1
+            """
+
+            assertThat(fixes(body).last()).startsWith(
+                "move `Args` directly below `state`, after `sync(Int)`, `load()`, `save()` and `find()`, which also go there.",
+            )
+        }
+
+        @Test
+        fun `keeps the entries of an enum class at the start`() {
+            val inRegion = """
+                enum class A {
+                    // region Work
+                    ONE, TWO;
+                    private fun help() = 1
+                    // endregion
+                    fun load() = 1
+                    fun save() = 1
+                }
+            """
+            assertThat(messages(inRegion).single()).endsWith("Fix: move the region `Work` without the enum entries below `save()`.")
+
+            val late = """
+                enum class A {
+                    ONE, TWO;
+                    fun load() = 1
+                    fun save() = 1
+                    val state = 1
+                }
+            """
+            assertThat(messages(late)).allMatch {
+                it.endsWith("Or move `state` up, directly below the enum entries, which keeps the order of the initialization.")
+            }
+        }
+
+        @Test
         fun `sends a function out of its region when nothing marks the end of the class`() {
             val body = """
                 constructor(id: Int) : this()
@@ -1838,6 +1915,22 @@ class ClassMemberOrderTest {
                 "`execute()` is not the first function of the use case `GetUserUseCase`. " +
                     "Why: it is the only way in, so a reader starts there and reads the helpers after it. " +
                     "Fix: move `execute()` above `help()`.",
+            )
+        }
+
+        @Test
+        fun `a late execute goes to a place that is right before and after its helpers move`() {
+            val code = """
+                class A : com.example.core.usecase.UseCase<Unit, Int> {
+                    private fun help() = 1
+                    val id = 1
+                    override suspend fun execute(args: Unit) = help()
+                }
+            """
+
+            assertThat(messages(code, useCase).map { it.substringAfter("Fix: ").substringBefore(". Or") }).containsExactly(
+                "move `help()` directly below `id`, after `execute()`, which also goes there.",
+                "move `execute()` directly below `id`.",
             )
         }
 

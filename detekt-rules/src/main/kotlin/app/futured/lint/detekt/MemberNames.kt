@@ -8,6 +8,7 @@ import app.futured.lint.detekt.layout.label
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.KtClassInitializer
 import org.jetbrains.kotlin.psi.KtDeclaration
+import org.jetbrains.kotlin.psi.KtEnumEntry
 import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.jetbrains.kotlin.psi.KtObjectDeclaration
 import org.jetbrains.kotlin.psi.KtSecondaryConstructor
@@ -46,6 +47,8 @@ internal class MemberNames(
         declaration is KtClassInitializer -> if (isLast) "the final `init` block" else "the `init` block"
 
         declaration is KtSecondaryConstructor -> if (hasOneConstructor) "the secondary constructor" else "`${declaration.label}`"
+
+        declaration is KtEnumEntry -> "the enum entries"
 
         declaration is KtObjectDeclaration && declaration.isCompanion() -> "the companion object"
 
