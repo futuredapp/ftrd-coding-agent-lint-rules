@@ -1661,6 +1661,25 @@ class ClassMemberOrderTest {
     @Nested
     inner class PrintedFixes {
         @Test
+        fun `sends a function out of its region when nothing marks the end of the class`() {
+            val body = """
+                constructor(id: Int) : this()
+                // region Work
+                internal fun help() = 1
+                val state = 1
+                fun load() = 1
+                // endregion
+                constructor(name: String) : this()
+            """
+
+            assertThat(messages("class A() {\n${body.trimIndent()}\n}").map { it.substringAfter("Fix: ") })
+                .contains(
+                    "move `help()` out of the region `Work`, to the end of the class, after the region `Work`, which also goes there, " +
+                        "or into a region of its own.",
+                )
+        }
+
+        @Test
         fun `offers to move the properties only when that solves the finding on its own`() {
             val body = """
                 companion object { const val LIMIT = 1 }

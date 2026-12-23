@@ -39,8 +39,9 @@ internal class PlaceTexts(
         return makeRoom(place, if (member.region == null) names.shown(edge) else names.shown(member), "that region")
     }
 
+    /** Without a target the [function] goes to the end of the class, where nothing has to make room. */
     fun makeRoom(place: MemberPlace, function: KtNamedFunction): String =
-        makeRoom(place, names.shown(function), shownTarget(place.anchor))
+        place.anchor.target?.let { makeRoom(place, names.shown(function), shownTarget(it)) }.orEmpty()
 
     fun shownTarget(anchor: Anchor): String = shownTarget(checkNotNull(anchor.target))
 
