@@ -4,6 +4,7 @@ import app.futured.lint.detekt.layout.FunctionBand.INTERNAL_OR_PROTECTED
 import app.futured.lint.detekt.layout.FunctionBand.PRIVATE
 import app.futured.lint.detekt.layout.FunctionBand.PUBLIC
 import org.assertj.core.api.Assertions.assertThat
+import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.junit.jupiter.api.Test
 import kotlin.random.Random
@@ -112,6 +113,159 @@ class FunctionOrderTest {
     }
 
     @Test
+    fun `a less visible overload is next to its more visible one only without a declaration or a region between them`() {
+        val separators = listOf(
+            "val x = 1",
+            "typealias X = Int",
+            "class X",
+            "// region X\nval x = 1\n// endregion",
+            "// region X\n// endregion",
+        )
+
+        separators.forEach { separator ->
+            val order = order("private fun load(page: Int) = page\n$separator\nfun load() = load(1)")
+            assertThat(order.blocks.map { it.band }).describedAs(separator).containsExactly(PRIVATE, PUBLIC)
+        }
+        val commented =
+            order(
+                """
+            private fun load(page: Int) = page
+            // One page.
+            /** All pages. */
+            fun load() = load(1)
+        """,
+            )
+        assertThat(commented.blocks).hasSize(1)
+    }
+
+    @Test
+    fun `finds overloads that a region boundary and another function separate`() {
+        val find = "fun find() = 1\nfun refresh() = 1"
+        assertThat(
+            separatedIn(
+                """
+            // region A
+            $find
+            // endregion
+            fun find(x: Int) = x
+        """,
+            ),
+        ).containsExactly("find(Int)")
+        assertThat(
+            separatedIn(
+                """
+            // region A
+            $find
+            // endregion
+            // region B
+            fun find(x: Int) = x
+            // endregion
+        """,
+            ),
+        )
+            .containsExactly("find(Int)")
+        assertThat(
+            separatedIn(
+                """
+            fun find() = 1
+            // region A
+            fun refresh() = 1
+            fun find(x: Int) = x
+            // endregion
+        """,
+            ),
+        )
+            .containsExactly("find(Int)")
+    }
+
+    @Test
+    fun `a region boundary alone separates no overloads, and neither does another visibility`() {
+        assertThat(
+            separatedIn(
+                """
+            // region A
+            fun find() = help()
+            private fun help() = 1
+            // endregion
+            fun find(x: Int) = x
+        """,
+            ),
+        ).isEmpty()
+        assertThat(
+            separatedIn(
+                """
+            // region A
+            fun find() = 1
+            fun other() = 1
+            // endregion
+            internal fun find(x: Int) = x
+        """,
+            ),
+        ).isEmpty()
+    }
+
+    @Test
+    fun `private overloads in a public region may each stay next to their operation`() {
+        val region = """
+            // region Search
+            fun findByName() = help("")
+            private fun help(x: String) = x
+            fun findByCode() = help(1)
+            private fun help(x: Int) = x
+            // endregion
+            private fun help(x: Long) = x
+        """
+
+        assertThat(separatedIn(region)).isEmpty()
+    }
+
+    @Test
+    fun `receivers of the same type make overloads, however they are spelled`() {
+        val spellings = listOf(
+            "String.find()" to "kotlin.String.find(x: Int)",
+            "String.find()" to "Text.find(x: Int)",
+            "Map<String, Int?>.find()" to "Map< Text, Int? >.find(x: Int)",
+            "<T> List<T>.find()" to "<R> List<R>.find(x: Int)",
+            "<T : Comparable<T>> T.find()" to "<R : Comparable<R>> R.find(x: Int)",
+            "<T : Any> Map<T, T>.find()" to "<K, V : Any> Map<V, V>.find(x: Int)",
+            "(suspend (Int) -> String).find()" to "(suspend (Int) -> Text).find(x: Int)",
+        )
+
+        spellings.forEach { (one, two) -> assertThat(typedSeparatedIn(one, two)).describedAs("$one, $two").hasSize(1) }
+    }
+
+    @Test
+    fun `receivers of different types make no overloads`() {
+        val different = listOf(
+            "String.find()" to "String?.find(x: Int)",
+            "List<Int>.find()" to "List<String>.find(x: Int)",
+            "<T> Map<T, T>.find()" to "<K, V> Map<K, V>.find(x: Int)",
+            "<T : Number> T.find()" to "<T : CharSequence> T.find(x: Int)",
+            "((Int) -> String).find()" to "(suspend (Int) -> String).find(x: Int)",
+            "Array<Int>.find()" to "Array<out Int>.find(x: Int)",
+            "find()" to "String.find(x: Int)",
+        )
+
+        different.forEach { (one, two) -> assertThat(typedSeparatedIn(one, two)).describedAs("$one, $two").isEmpty() }
+    }
+
+    @Test
+    fun `an unresolved receiver is compared by its text`() {
+        val code = """
+            import lib.Page
+            fun Page<Int>.find() = 1
+            fun other() = 1
+            fun %s.find(x: Int) = x
+        """
+
+        val (same, other) = listOf("Page< Int >", "Page<String>").map { receiver ->
+            withoutClasspath(code.format(receiver)) { file -> order(file).let { it.separatedOverloads(it.blocks).size } }
+        }
+        assertThat(same).isEqualTo(1)
+        assertThat(other).isZero()
+    }
+
+    @Test
     fun `finds overloads that another function of the same band separates`() {
         val order =
             order(
@@ -193,8 +347,23 @@ class FunctionOrderTest {
     private fun moved(vararg ranks: Int): List<Int> =
         ranks.indices - inOrder(ranks.indices.toList()) { ranks[it] }.toSet()
 
-    private fun order(code: String, bandOf: (KtNamedFunction) -> FunctionBand? = { FunctionBand.of(it) }): FunctionOrder {
-        val file = parse(code)
-        return FunctionOrder(file.declarations.filterIsInstance<KtNamedFunction>(), parseRegions(file), bandOf)
-    }
+    private fun separatedIn(code: String): List<String> = order(code).let { it.separatedOverloads(it.blocks) }.map { it.function.label }
+
+    private fun typedSeparatedIn(one: String, two: String): List<String> =
+        withTypes(
+            """
+            typealias Text = String
+            fun $one = 1
+            fun other() = 1
+            fun $two = x
+        """,
+        ) { file ->
+            order(file).let { it.separatedOverloads(it.blocks) }.map { it.function.label }
+        }
+
+    private fun order(code: String, bandOf: (KtNamedFunction) -> FunctionBand? = { FunctionBand.of(it) }): FunctionOrder =
+        order(parse(code), bandOf)
+
+    private fun order(file: KtFile, bandOf: (KtNamedFunction) -> FunctionBand? = { FunctionBand.of(it) }): FunctionOrder =
+        FunctionOrder(file.declarations.filterIsInstance<KtNamedFunction>(), parseRegions(file), bandOf)
 }

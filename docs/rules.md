@@ -57,15 +57,16 @@ private fun compact(code: String) = code.replace("-", "")
 ```
 
 - All functions of a region that are not private belong to one section, and the first function is one of them. A region can also hold private helpers only.
-- A region hides nothing else: a property, a nested type or a function of another section in it is still out of place.
+- A region hides nothing else: a property, a nested type or a function of another section between its functions is still out of place.
 - A region needs a name, at least one declaration and its `// endregion`. A name after `// endregion` must match.
-- Overloads with the same receiver and name stand together.
+- Overloads with the same receiver type and name stand together, also across the boundary of a region.
+  Private overloads in a public region may each stay next to their operation.
 - Properties and `init` blocks run from top to bottom, so a function between them moves, not the property.
 - A class whose only interface is a use case contract needs no region. Its `execute`, or `build` in Arkitekt, is the first function.
   The contracts are in `futured` › `useCaseContracts`, see [detekt overrides](../README.md#detekt).
 - An override of a superclass function counts by its visibility. An override of an interface function outside a region of that interface is not checked.
 - Code that only iOS compiles has no type resolution. There the rule skips overrides whose origin it can't see, and checks the rest.
-- Tests, generated code, scripts and the `_template` scaffolds are not checked.
+- Test source sets such as `src/commonTest`, generated code, scripts and the `_template` scaffolds are not checked.
 
 ### Konsist
 

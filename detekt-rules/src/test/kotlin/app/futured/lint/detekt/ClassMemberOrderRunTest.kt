@@ -69,8 +69,10 @@ class ClassMemberOrderRunTest {
     fun `skips tests, generated code, scaffolds and scripts`() {
         val folders = listOf(
             "test", "androidTest", "commonTest", "jvmTest", "androidUnitTest", "androidInstrumentedTest", "androidHostTest",
-            "jsTest", "webTest", "iosTest",
+            "jsTest", "webTest", "iosTest", "iosSimulatorArm64Test", "iosArm64Test", "nativeTest", "wasmJsTest", "androidDeviceTest",
+            "testDebug", "testFixtures", "androidTestDebug", "screenshotTestDebug", "integrationTests",
         )
+        file("shared/feature/src/iosX64Test/kotlin/A.kt", BROKEN)
         folders.forEach { file("src/$it/kotlin/A.kt", BROKEN) }
         file("build/generated/ksp/A.kt", BROKEN)
         file("src/commonMain/kotlin/ui/_template/A.kt", BROKEN)
@@ -79,6 +81,22 @@ class ClassMemberOrderRunTest {
 
         listOf("main", "commonMain", "androidMain", "iosMain").forEach { file("src/$it/kotlin/$it/A.kt", "package $it\n$BROKEN") }
         assertThat(run()).hasSize(4)
+    }
+
+    @Test
+    fun `checks production code in a package, module or source set whose name only looks like a test`() {
+        val paths = listOf(
+            "src/commonMain/kotlin/com/example/test/A.kt",
+            "src/commonMain/kotlin/com/example/commonTest/B.kt",
+            "test/src/main/kotlin/C.kt",
+            "loadTest/src/main/kotlin/D.kt",
+            "src/testflight/kotlin/E.kt",
+            "src/latestMain/kotlin/F.kt",
+        )
+        paths.forEach { file(it, "package p${it.length}\n$BROKEN") }
+
+        assertThat(run().map { it.location.path.fileName.toString() }.sorted())
+            .containsExactly("A.kt", "B.kt", "C.kt", "D.kt", "E.kt", "F.kt")
     }
 
     @Test

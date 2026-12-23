@@ -29,9 +29,6 @@ internal class FunctionBlock(
     val functions: List<KtNamedFunction>,
 ) {
     val first: KtNamedFunction get() = functions.first()
-
-    /** Null for a region, also when it holds one function. */
-    val singleFunction: KtNamedFunction? get() = first.takeIf { region == null }
 }
 
 /** [function] breaks the rules inside [region], measured against [anchor], the first function there that is not private. */
@@ -44,7 +41,7 @@ internal class RegionContentProblem(
     enum class Kind { STARTS_WITH_HELPER, OTHER_BAND }
 }
 
-/** [function] has the same receiver and name as [overload] and the same band, but another function stands between them. */
+/** [function] has the same receiver and name as [overload] and the same band, but another function of that band stands between them. */
 internal class SeparatedOverload(
     val function: KtNamedFunction,
     val overload: KtNamedFunction,
@@ -55,7 +52,8 @@ internal class SeparatedOverload(
  *
  * - A region counts as one [FunctionBlock] with the band of its first function that is not private, so a helper can stay
  *   next to its operation. Its other functions that are not private must have the same band. A private-only region stays private.
- * - Overloads stay together. A less visible overload directly next to its more visible one belongs to it and gets no block of its own.
+ * - Overloads stay together, see [overloadKey]. The boundary of a region alone does not separate them.
+ * - A less visible overload directly next to its more visible one belongs to it and gets no block of its own.
  *
  * [functions] are the direct functions of one scope in source order.
  * [bandOf] returns null for a function that this order must not judge, such as an override with an unknown owner.
@@ -68,6 +66,10 @@ internal class FunctionOrder(
     bandOf: (KtNamedFunction) -> FunctionBand?,
 ) {
     private val bands: Map<KtNamedFunction, FunctionBand?> = functions.associateWith(bandOf)
+
+    /** Only for a name that comes more than once, because a key may need the types. */
+    private val overloadKeys: Map<KtNamedFunction, String> =
+        functions.groupBy { it.name }.values.filter { it.size > 1 }.flatten().associateWith { it.overloadKey }
 
     /** The blocks to put in order. */
     val blocks: List<FunctionBlock>
@@ -87,15 +89,15 @@ internal class FunctionOrder(
     }
 
     /**
-     * The overloads in [blocks] that another block of their band separates, or another operation of their region.
+     * The overloads in [blocks] that another function of their band separates, in one region, across its boundary or outside regions.
+     * A private helper of a public region is not among them, because it may stay next to its operation.
      * For a run of overloads only its first function is here, because the rest moves with it.
      * Pass the blocks that are in their place, so that one problem gives one finding.
      */
-    fun separatedOverloads(blocks: Collection<FunctionBlock>): List<SeparatedOverload> {
-        val between = blocks.groupBy { it.band }.values.flatMap { sameBand -> separated(sameBand.map { it.singleFunction }) }
-        val inside = blocks.filter { it.region != null }.flatMap { block -> separated(block.functions.filter { bands[it] == block.band }) }
-        return between + inside
-    }
+    fun separatedOverloads(blocks: Collection<FunctionBlock>): List<SeparatedOverload> =
+        blocks.groupBy { it.band }.values.flatMap { sameBand ->
+            separated(sameBand.flatMap { block -> block.functions.filter { bands[it] == block.band } })
+        }
 
     private fun blockOf(region: Region, inside: List<KtNamedFunction>): FunctionBlock? {
         val operations = inside.filter { bands[it] != FunctionBand.PRIVATE }
@@ -119,7 +121,9 @@ internal class FunctionOrder(
     private fun overloadsNextToMoreVisibleOnes(functions: List<KtNamedFunction>, regions: Regions): Set<KtNamedFunction> {
         val runs = mutableListOf<MutableList<KtNamedFunction>>()
         for (function in functions.filter { regions.pathTo(it).isEmpty() }) {
-            val run = runs.lastOrNull()?.takeIf { it.last().callableName == function.callableName }
+            val run = runs.lastOrNull()
+                ?.takeIf { overloadKeys[function] != null && overloadKeys[it.last()] == overloadKeys[function] }
+                ?.takeIf { regions.areAdjacent(it.last(), function) }
             if (run == null) runs += mutableListOf(function) else run += function
         }
         return runs.flatMapTo(mutableSetOf()) { run ->
@@ -129,15 +133,12 @@ internal class FunctionOrder(
         }
     }
 
-    /** Null stands for a region, which separates overloads but is none itself. */
-    private fun separated(functions: List<KtNamedFunction?>): List<SeparatedOverload> {
+    private fun separated(functions: List<KtNamedFunction>): List<SeparatedOverload> {
         val lastOverloads = mutableMapOf<String, KtNamedFunction>()
-        var previous: KtNamedFunction? = null
-        return functions.mapNotNull { function ->
-            val before = previous
-            previous = function
-            function?.let { lastOverloads.put(it.callableName, it) }
-                ?.takeIf { it != before }
+        return functions.mapIndexedNotNull { index, function ->
+            overloadKeys[function]
+                ?.let { lastOverloads.put(it, function) }
+                ?.takeIf { it != functions[index - 1] }
                 ?.let { SeparatedOverload(function, it) }
         }
     }

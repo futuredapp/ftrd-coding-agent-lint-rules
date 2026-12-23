@@ -42,5 +42,7 @@ futured:
     allowedComplexity: 14
   ClassMemberOrder:
     active: true
-    # Tests, the same folders as in UseCaseShape, then generated code and the copy-paste scaffolds of the KMP template.
-    excludes: ['**/test/**', '**/androidTest/**', '**/commonTest/**', '**/jvmTest/**', '**/androidUnitTest/**', '**/androidInstrumentedTest/**', '**/androidHostTest/**', '**/jsTest/**', '**/webTest/**', '**/iosTest/**', '**/build/generated/**', '**/_template/**']
+    # The test source sets, then generated code and the copy-paste scaffolds of the KMP template.
+    # A source set is the folder in `src`, such as `iosSimulatorArm64Test`, `testFixtures` or `androidTestDebug`.
+    # So a production package named `test` is checked, and so is a flavor such as `testflight`.
+    excludes: ['**/src/{test,tests,*Test,*Tests}/**', '**/src/{test,*Test}[A-Z]*/**', '**/build/generated/**', '**/_template/**']

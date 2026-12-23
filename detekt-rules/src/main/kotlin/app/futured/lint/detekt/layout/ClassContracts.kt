@@ -1,7 +1,6 @@
 package app.futured.lint.detekt.layout
 
 import org.jetbrains.kotlin.analysis.api.KaSession
-import org.jetbrains.kotlin.analysis.api.analyze
 import org.jetbrains.kotlin.analysis.api.symbols.KaClassKind
 import org.jetbrains.kotlin.analysis.api.symbols.KaClassSymbol
 import org.jetbrains.kotlin.analysis.api.symbols.KaSymbolVisibility
@@ -9,6 +8,7 @@ import org.jetbrains.kotlin.analysis.api.types.KaClassType
 import org.jetbrains.kotlin.analysis.api.types.KaErrorType
 import org.jetbrains.kotlin.analysis.api.types.KaType
 import org.jetbrains.kotlin.lexer.KtTokens
+import org.jetbrains.kotlin.psi.KtClass
 import org.jetbrains.kotlin.psi.KtClassOrObject
 import org.jetbrains.kotlin.psi.KtDelegatedSuperTypeEntry
 import org.jetbrains.kotlin.psi.KtNamedFunction
@@ -50,6 +50,8 @@ internal sealed interface OverrideOwner {
  * So each type tells by itself whether it is known, and an override that an unknown type may declare is [OverrideOwner.Unknown].
  */
 internal class ClassContracts private constructor(
+    /** False for an interface, which only extends its [interfaces]. */
+    val isImplementation: Boolean,
     val interfaces: List<DirectInterface>,
     /** Whether [interfaces] are all direct interfaces, each with its [DirectInterface.qualifiedName]. */
     val isComplete: Boolean,
@@ -69,14 +71,20 @@ internal class ClassContracts private constructor(
     fun overridesOf(contract: DirectInterface): List<KtNamedFunction> =
         overrides.filterValues { (it.owner as? OverrideOwner.Interface)?.contract == contract }.keys.toList()
 
+    /** The direct interface a region called [regionName] stands for. Null when there is none, or more than one, see [interfacesNamed]. */
+    fun interfaceNamed(regionName: String): DirectInterface? = interfacesNamed(regionName).singleOrNull()
+
     /**
-     * The direct interface a region called [regionName] stands for: by its full name, which tells equal labels apart, or by its label.
+     * The direct interfaces that [regionName] fits: by the full name, or else by the label.
+     * More than one means that the name is ambiguous, `Listener` for `one.Listener` and `two.Listener`. The full name tells them apart.
      * The label of an unresolved interface may lack its enclosing type, or a region may, so there one may end with the other.
      */
-    fun interfaceNamed(regionName: String): DirectInterface? =
-        interfaces.find { it.qualifiedName == regionName }
-            ?: interfaces.find { it.label == regionName }
-            ?: interfaces.find { it.qualifiedName == null && (regionName.endsWith(".${it.label}") || it.label.endsWith(".$regionName")) }
+    fun interfacesNamed(regionName: String): List<DirectInterface> =
+        interfaces.filter { it.qualifiedName == regionName && it.label != regionName }
+            .ifEmpty { interfaces.filter { it.label == regionName } }
+            .ifEmpty { interfaces.filter { it.qualifiedName == null && it.mayBeCalled(regionName) } }
+
+    private fun DirectInterface.mayBeCalled(regionName: String) = regionName.endsWith(".$label") || label.endsWith(".$regionName")
 
     private class Override(
         val owner: OverrideOwner,
@@ -98,19 +106,21 @@ internal class ClassContracts private constructor(
             if (klass.superTypeListEntries.isEmpty()) {
                 // Only `Any` is left, or `Enum`. Their open functions are public.
                 val override = Override(OverrideOwner.Superclass, FunctionBand.PUBLIC)
-                return ClassContracts(emptyList(), isComplete = true, functions.associateWith { override })
+                return ClassContracts(klass.isImplementation(), emptyList(), isComplete = true, functions.associateWith { override })
             }
-            // Deprecated for an endpoint with a context parameter, which the Kotlin 2.0 language version of this module can't call.
-            return analyze(klass) {
+            return analyzed(klass) {
                 val supertypes = klass.superTypeListEntries.map { supertypeOf(it) }
                 val interfaces = supertypes.mapNotNull { it.contract }
                 ClassContracts(
+                    klass.isImplementation(),
                     interfaces,
                     isComplete = supertypes.none { it.symbol == null && it.hidesDeclarations },
                     functions.associateWith { overrideOf(it, supertypes) },
                 )
             }
         }
+
+        private fun KtClassOrObject.isImplementation() = this !is KtClass || !isInterface()
 
         private fun KaSession.supertypeOf(entry: KtSuperTypeListEntry): Supertype {
             val type = entry.typeReference?.type?.fullyExpandedType as? KaClassType

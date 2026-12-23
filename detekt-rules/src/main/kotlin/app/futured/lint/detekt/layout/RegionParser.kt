@@ -9,6 +9,7 @@ import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.KtDeclaration
 import org.jetbrains.kotlin.psi.KtElement
 import org.jetbrains.kotlin.psi.KtImportList
+import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.jetbrains.kotlin.psi.psiUtil.siblings
 import org.jetbrains.kotlin.psi.psiUtil.startOffset
 import org.jetbrains.kotlin.psi.psiUtil.startOffsetSkippingComments
@@ -25,6 +26,17 @@ internal class Region(
 ) {
     operator fun contains(declaration: KtDeclaration): Boolean =
         declaration.startOffsetSkippingComments in start.startOffset..end.startOffset
+
+    /**
+     * Whether [declaration] stands in this region on the wrong side of one of the [functions] that the region counts for.
+     * A region relaxes the place of private helpers and of nothing else, so a type or a preview between its functions
+     * is as much out of place as without the region. [belongsBelow] is whether its section comes after that of the region.
+     */
+    fun misplaces(declaration: KtDeclaration, functions: List<KtNamedFunction>, belongsBelow: Boolean): Boolean {
+        val offset = declaration.startOffsetSkippingComments
+        return declaration in this &&
+            functions.any { if (belongsBelow) offset < it.startOffsetSkippingComments else offset > it.startOffsetSkippingComments }
+    }
 }
 
 /** The regions of one scope: its outermost regions in source order, and its malformed markers. */
@@ -36,6 +48,11 @@ internal class Regions(
     /** The regions around [declaration], from the outermost to the innermost one. Empty outside every region. */
     fun pathTo(declaration: KtDeclaration): List<Region> =
         generateSequence(roots.find { declaration in it }) { region -> region.nested.find { declaration in it } }.toList()
+
+    /** Whether [other] is the next declaration after [declaration], with no region between them, not even an empty one. */
+    fun areAdjacent(declaration: KtDeclaration, other: KtDeclaration): Boolean =
+        declaration.siblings(forward = true, withItself = false).firstOrNull { it is KtDeclaration } == other &&
+            roots.none { it.start.startOffset in declaration.startOffsetSkippingComments..other.startOffsetSkippingComments }
 
     /** Whether a marker is missing in a way that a region might also hold [declaration]. */
     fun isExtentUnknownAt(declaration: KtDeclaration): Boolean =
@@ -49,6 +66,9 @@ internal class Regions(
  * where the closing marker may repeat the name. The words are in lower case.
  * It counts only in the scope it stands in: the parser does not look into the declarations of [scope],
  * so markers in a function body or a nested class, and marker text in strings, KDoc and block comments, are no markers here.
+ *
+ * A marker inside a declaration, between an annotation and the keyword or between a property and its getter, is none either.
+ * Its partner in the scope is then reported as unclosed or orphaned.
  *
  * Known gap: an ordinary comment that starts with the word "region" reads as a marker, as it does in the IDE.
  */

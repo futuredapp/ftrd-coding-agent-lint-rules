@@ -72,6 +72,23 @@ class SingleInterfaceUseCaseTest {
     }
 
     @Test
+    fun `only a class or object that implements the contract qualifies, not an interface that extends it`() {
+        val code = """
+            import com.example.app.core.usecase.UseCase
+
+            interface Refresh : UseCase<Unit, Unit> { override suspend fun execute(args: Unit) = Unit }
+            abstract class Abstract : UseCase<Unit, Unit> { override suspend fun execute(args: Unit) = Unit }
+            object Single : UseCase<Unit, Unit> { override suspend fun execute(args: Unit) = Unit }
+        """
+
+        withTypes(code, template) { file ->
+            assertThat(file.entryPoint("Refresh")).isNull()
+            assertThat(file.entryPoint("Abstract")).isEqualTo("execute")
+            assertThat(file.entryPoint("Single")).isEqualTo("execute")
+        }
+    }
+
+    @Test
     fun `an unresolved contract does not qualify`() {
         val code = """
             import com.example.app.core.usecase.UseCase

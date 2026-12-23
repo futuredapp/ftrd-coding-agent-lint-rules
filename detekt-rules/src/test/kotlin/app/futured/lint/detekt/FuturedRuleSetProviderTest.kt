@@ -32,13 +32,6 @@ class FuturedRuleSetProviderTest {
     }
 
     @Test
-    fun `skips the same test folders in every rule that skips tests`() {
-        val folders = config.subConfig("UseCaseShape").valueOrNull<List<String>>(Config.EXCLUDES_KEY).orEmpty()
-
-        assertThat(config.subConfig("ClassMemberOrder").valueOrNull<List<String>>(Config.EXCLUDES_KEY)).containsAll(folders)
-    }
-
-    @Test
     fun `keeps the suppressions of detekt's ReturnCount working`() {
         val aliases = config.subConfig("ReturnCount").valueOrNull<List<String>>(Config.ALIASES_KEY)
 

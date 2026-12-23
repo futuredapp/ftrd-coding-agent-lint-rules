@@ -200,6 +200,91 @@ class ClassContractsTest {
         }
     }
 
+    @Test
+    fun `an override of a generic parent has an owner, and an unrelated overload next to it has none`() {
+        val code = """
+            interface Parent<T> { fun put(value: T) }
+            interface Child : Parent<List<String>> { fun own() }
+
+            class A : Child {
+                override fun put(value: List<String>) = Unit
+                fun put(value: String) = Unit
+                override fun own() = Unit
+            }
+        """
+
+        withTypes(code) { file ->
+            val klass = file.classNamed("A")
+            val contracts = ClassContracts.of(klass)
+            val owners = klass.declarations.filterIsInstance<KtNamedFunction>().map { contracts.ownerOf(it) }
+            assertThat(owners.map { (it as? OverrideOwner.Interface)?.contract?.label }).containsExactly("Child", null, "Child")
+        }
+    }
+
+    @Test
+    fun `resolves a generic alias of a nested interface through an import alias`() {
+        val library = "package lib\ninterface Screen { interface Actions<T> { fun onSelect(value: T) } }"
+        val code = """
+            import lib.Screen as S
+
+            typealias Selecting<T> = S.Actions<List<T>>
+
+            class A : Selecting<String> { override fun onSelect(value: List<String>) = Unit }
+        """
+
+        withTypes(code, library) { file ->
+            assertThat(file.interfaceLabels("A")).containsExactly("Screen.Actions")
+            assertThat(file.owners("A")).containsEntry("onSelect", "Screen.Actions")
+        }
+    }
+
+    @Test
+    fun `an explicit override that a delegated interface shares belongs to the first interface in the header`() {
+        val code = """
+            interface A { fun close() }
+            interface B { fun close() }
+            class C(d: A) : A by d, B { override fun close() = Unit }
+        """
+
+        withTypes(code) { file -> assertThat(file.owners("C")).containsEntry("close", "A") }
+    }
+
+    @Test
+    fun `a label that two interfaces share names neither of them, a full name does`() {
+        val one = "package one\ninterface Listener { fun onOne() }"
+        val two = "package two\ninterface Listener { fun onTwo() }"
+        val code = """
+            class A : one.Listener, two.Listener {
+                override fun onOne() = Unit
+                override fun onTwo() = Unit
+            }
+        """
+
+        withTypes(code, one, two) { file ->
+            val contracts = ClassContracts.of(file.classNamed("A"))
+            assertThat(contracts.interfaceNamed("Listener")).isNull()
+            assertThat(contracts.interfacesNamed("Listener").map { it.qualifiedName }).containsExactly("one.Listener", "two.Listener")
+            assertThat(contracts.interfaceNamed("two.Listener")?.qualifiedName).isEqualTo("two.Listener")
+        }
+    }
+
+    @Test
+    fun `a class with only secondary constructors does not tell a superclass from an interface`() {
+        val code = """
+            class A : lib.Base {
+                constructor() : super()
+                override fun onCreate() = Unit
+            }
+        """
+
+        withoutClasspath(code) { file ->
+            val contracts = ClassContracts.of(file.classNamed("A"))
+            assertThat(contracts.interfaces).isEmpty()
+            assertThat(contracts.isComplete).isFalse()
+            assertThat(file.owners("A")).containsEntry("onCreate", "unknown")
+        }
+    }
+
     private fun KtFile.interfaceLabels(name: String) =
         ClassContracts.of(classNamed(name)).interfaces.map { it.label }
 

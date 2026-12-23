@@ -148,6 +148,45 @@ class RegionParserTest {
     }
 
     @Test
+    fun `a marker inside a declaration is none, so its partner is reported`() {
+        val annotated =
+            inClass(
+                """
+            @Suppress("X")
+            // region Search
+            fun a() = 1
+            // endregion
+        """,
+            )
+        assertThat(annotated.roots).isEmpty()
+        assertThat(annotated.problems.map { it.kind }).containsExactly(Kind.ORPHANED)
+
+        val accessor =
+            inClass(
+                """
+            // region State
+            val a: Int
+            // endregion
+            get() = 1
+            fun b() = 1
+        """,
+            )
+        assertThat(accessor.roots).isEmpty()
+        assertThat(accessor.problems.map { it.kind }).containsExactly(Kind.UNCLOSED)
+
+        assertThat(
+            inClass(
+                """
+            val a: Int
+            // region Getter
+            get() = 1
+            fun b() = 1
+        """,
+            ).problems,
+        ).isEmpty()
+    }
+
+    @Test
     fun `ignores marker text in a string`() {
         val quotes = "\"".repeat(3)
         val regions = inClass("val a = $quotes\n// region Text\n$quotes")

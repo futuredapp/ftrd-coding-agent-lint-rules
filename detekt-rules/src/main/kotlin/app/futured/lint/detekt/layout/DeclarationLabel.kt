@@ -21,7 +21,7 @@ internal val KtDeclaration.label: String
         else -> name.orEmpty()
     }
 
-/** The name with its receiver, `String.trim`. Functions that share it are overloads. */
+/** The name with its receiver as the code writes it, `String.trim`. To compare two functions use [overloadKey]. */
 internal val KtNamedFunction.callableName: String
     get() = listOfNotNull(receiverTypeReference?.text?.singleSpaced(), name).joinToString(".")
 
