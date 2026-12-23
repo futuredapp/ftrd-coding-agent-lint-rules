@@ -139,7 +139,9 @@ What is the main declaration:
 - The fixes of one report fit together: apply them in any order, and the file is right.
   "Below `a()` in this order" lists everything that has to stand there.
 - Code that only iOS compiles has no type resolution. There the rule skips functions and classes whose annotations or supertypes it can't see, and what may be a preview helper, and checks the rest.
-- It skips the same files as `ClassMemberOrder`.
+- It skips the same files as [`ClassMemberOrder`](#classmemberorder), and it checks a module that holds only test helpers too.
+  The note there says how to skip such a module.
+  Each rule has its own `excludes`, so add the folder under `FileDeclarationOrder` as well.
 
 ### Konsist
 
