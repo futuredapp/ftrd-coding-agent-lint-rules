@@ -18,11 +18,13 @@ import org.jetbrains.kotlin.psi.KtNamedFunction
  * A region with only such functions and helpers gets no block, because nobody knows what the helpers belong to.
  * The same goes for a helper that a missing marker may have left outside its region.
  * [leadingRegion] is one that has to stay first, so no overload goes above it.
+ * The [ignored] declarations may stand anywhere, so they separate nothing.
  */
 internal class FunctionOrder(
     functions: List<KtNamedFunction>,
     regions: Regions,
     private val leadingRegion: Region?,
+    private val ignored: Set<KtDeclaration> = emptySet(),
     bandOf: (KtNamedFunction) -> FunctionBand?,
 ) {
     private val bands: Map<KtNamedFunction, FunctionBand?> = functions.associateWith(bandOf)
@@ -47,7 +49,7 @@ internal class FunctionOrder(
     }
 
     constructor(functions: List<KtNamedFunction>, regions: Regions, bandOf: (KtNamedFunction) -> FunctionBand?) :
-        this(functions, regions, leadingRegion = null, bandOf)
+        this(functions, regions, leadingRegion = null, bandOf = bandOf)
 
     /**
      * The overloads in [blocks] that another function of their band separates, in one region, across its boundary or outside regions.
@@ -94,7 +96,7 @@ internal class FunctionOrder(
         for (function in functions.filter { bands[it] != null }) {
             val run = runs.lastOrNull()
                 ?.takeIf { overloadKeys[function] != null && overloadKeys[it.last()] == overloadKeys[function] }
-                ?.takeIf { regions.areAdjacent(it.last(), function) }
+                ?.takeIf { regions.areAdjacent(it.last(), function, ignored) }
             if (run == null) runs += mutableListOf(function) else run += function
         }
         return runs.flatMap { run ->

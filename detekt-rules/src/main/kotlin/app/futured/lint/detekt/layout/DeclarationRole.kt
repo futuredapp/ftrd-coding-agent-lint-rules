@@ -26,6 +26,9 @@ internal enum class DeclarationRole {
     /** A function with `@Preview` or a multipreview annotation, or a `PreviewParameterProvider`. */
     PREVIEW,
 
+    /** An internal or private declaration that only previews use. It takes the references in the file to tell, so [of] never says so. */
+    PREVIEW_HELPER,
+
     /** A type with `@IncludeErrors`. Each project declares that annotation in its own package, so only the class name counts. */
     ERROR_TEMPLATE,
 

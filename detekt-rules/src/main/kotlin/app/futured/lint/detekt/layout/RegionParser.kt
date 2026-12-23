@@ -44,6 +44,8 @@ internal class Regions(
     val roots: List<Region>,
     val problems: List<RegionProblem>,
     private val unknownExtents: List<TextRange>,
+    /** Regions that do not count as such any more, see [without]. Nothing is adjacent across their border. */
+    private val dissolved: Set<Region> = emptySet(),
 ) {
     /** The regions around [declaration], from the outermost to the innermost one. Empty outside every region. */
     fun pathTo(declaration: KtDeclaration): List<Region> =
@@ -65,9 +67,16 @@ internal class Regions(
         return emptied(roots)
     }
 
-    /** Whether [other] is the next declaration after [declaration], with no region between them, not even an empty one. */
-    fun areAdjacent(declaration: KtDeclaration, other: KtDeclaration): Boolean =
-        declaration.siblings(forward = true, withItself = false).firstOrNull { it is KtDeclaration } == other &&
+    /** The same without some outermost regions, whose declarations then count as standing outside. */
+    fun without(regions: Set<Region>): Regions = Regions(roots - regions, problems, unknownExtents, dissolved + regions)
+
+    /**
+     * Whether [other] is the next declaration after [declaration], with no region between them, not even an empty one.
+     * The [ignored] ones do not count.
+     */
+    fun areAdjacent(declaration: KtDeclaration, other: KtDeclaration, ignored: Set<KtDeclaration> = emptySet()): Boolean =
+        declaration.siblings(forward = true, withItself = false).firstOrNull { it is KtDeclaration && it !in ignored } == other &&
+            dissolved.none { (declaration in it) != (other in it) } &&
             roots.none { it.start.startOffset in declaration.startOffsetSkippingComments..other.startOffsetSkippingComments }
 
     /** Whether another region has the same name as [region], so that the name alone does not tell them apart. */

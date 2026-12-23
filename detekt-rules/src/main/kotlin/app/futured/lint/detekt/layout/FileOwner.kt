@@ -3,6 +3,7 @@ package app.futured.lint.detekt.layout
 import app.futured.lint.detekt.layout.DeclarationRole.COMPOSABLE
 import app.futured.lint.detekt.layout.DeclarationRole.ERROR_TEMPLATE
 import app.futured.lint.detekt.layout.DeclarationRole.PREVIEW
+import app.futured.lint.detekt.layout.DeclarationRole.PREVIEW_HELPER
 import app.futured.lint.detekt.layout.DeclarationRole.UNKNOWN
 import org.jetbrains.kotlin.analysis.api.KaSession
 import org.jetbrains.kotlin.analysis.api.symbols.KaCallableSymbol
@@ -44,8 +45,9 @@ internal class FileOwner(
 /**
  * Finds the [FileOwner] of [file]. [baseName] is the name of the file without `.kt` and without a platform suffix such as `.ios`.
  *
- * Two things can prove an owner. The first is the name of the file. The second is how the types relate:
- * one interface that a class in the file implements, or one regular class, or else one use case, whose signatures need every other type.
+ * Two things can prove an owner. The first is the name of the file, also that of a function when nothing else is visible.
+ * The second is how the types relate: one interface that a class in the file implements,
+ * or one regular class, or else one use case, whose signatures need every other type.
  * When the two disagree, the relation wins only over a type that is clearly a part of the owner:
  * the only implementation, such as `DefaultCatalog` of `Catalog`, or a model, such as `SearchResult` of `Search`.
  *
@@ -59,9 +61,9 @@ internal class FileOwnerFinder(
     private val useCases: UseCaseContracts,
 ) {
     private val declarations = file.declarations
-    private val classes = declarations.filterIsInstance<KtClassOrObject>().filter { roles[it] != PREVIEW }
+    private val classes = declarations.filterIsInstance<KtClassOrObject>().filter { roles[it] !in FOR_PREVIEWS }
     private val visibleTypes = classes.filter { it.isVisible() && roles[it] != ERROR_TEMPLATE }
-    private val functions = declarations.filterIsInstance<KtNamedFunction>().filter { it.isVisible() && roles[it] != PREVIEW }
+    private val functions = declarations.filterIsInstance<KtNamedFunction>().filter { it.isVisible() && roles[it] !in FOR_PREVIEWS }
 
     /** Those that may be the main composable. Without the annotation class nobody can tell. */
     private val composables = functions.filter { roles[it] in setOf(COMPOSABLE, UNKNOWN) }
@@ -80,9 +82,20 @@ internal class FileOwnerFinder(
 
             namedAlias != null -> FileOwner(setOf(namedAlias))
 
-            else -> ownerWithoutName()
+            else -> onlyFunctionWithName()?.let { FileOwner(it) } ?: ownerWithoutName()
         }
     }
+
+    /** A function starts in lower case and its file does not, so that is no other name. All its overloads together are the owner. */
+    private fun onlyFunctionWithName(): Set<KtNamedFunction>? {
+        val visible = visibleDeclarations()
+        val named = visible.filterIsInstance<KtNamedFunction>()
+            .filter { it.name?.replaceFirstChar(Char::uppercaseChar) == baseName && roles[it] != UNKNOWN }
+        return named.toSet().takeIf { named.isNotEmpty() && named.size == visible.size }
+    }
+
+    private fun visibleDeclarations(): List<KtNamedDeclaration> =
+        declarations.filterIsInstance<KtNamedDeclaration>().filter { it.isVisible() && roles[it] !in FOR_PREVIEWS }
 
     /** A template can have the name of the file, but it is never the main declaration. */
     private fun ownerWithoutName(): FileOwner {
@@ -92,29 +105,32 @@ internal class FileOwnerFinder(
     }
 
     private fun ownerNamed(named: KtClassOrObject): FileOwner {
-        val related = ownerByRelation()
-        val name = named.name.orEmpty()
+        // An internal type is no competitor of a public one with the name of the file.
+        val competitors = visibleTypes.filter { it.isPublic() || !named.isPublic() }
+        val related = ownerByRelation()?.takeIf { it in competitors }
         return when {
             roles[named] == UNKNOWN -> FileOwner()
 
             related == named -> ownerOf(named, namesake = named)
 
-            related != null -> {
-                val relatedName = related.name.orEmpty()
-                val isPart = if (related.isInterface()) {
-                    implementationsOf(related) == setOf(named) && relatedName in name
-                } else {
-                    named.isModel() && name.startsWith(relatedName)
-                }
-                if (isPart && composables.isEmpty()) ownerOf(related, namesake = named) else FileOwner()
-            }
+            related != null -> if (isPartOf(related, named) && composables.isEmpty()) ownerOf(related, namesake = named) else FileOwner()
 
             // Another type may own this one, and only the proof is missing.
-            interfaces().any { named in implementationsOf(it) } -> FileOwner()
+            interfaces().any { it in competitors && named in implementationsOf(it) } -> FileOwner()
 
-            named.isModel() && visibleTypes.any { !it.isModel() && named in typesNeededBy(setOf(it)) } -> FileOwner()
+            named.isModel() && competitors.any { !it.isModel() && named in typesNeededBy(setOf(it)) } -> FileOwner()
 
             else -> ownerOf(named, namesake = named)
+        }
+    }
+
+    private fun isPartOf(owner: KtClassOrObject, named: KtClassOrObject): Boolean {
+        val name = named.name.orEmpty()
+        val ownerName = owner.name.orEmpty()
+        return if (owner.isInterface()) {
+            implementationsOf(owner) == setOf(named) && ownerName in name
+        } else {
+            named.isModel() && name.startsWith(ownerName)
         }
     }
 
@@ -148,8 +164,7 @@ internal class FileOwnerFinder(
 
     /** A composable that returns a value, such as `rememberState()`, is no screen. */
     private fun onlyComposable(): KtNamedFunction? = composables.singleOrNull()?.takeIf { function ->
-        val visible = declarations.filterIsInstance<KtNamedDeclaration>()
-            .filter { it.isVisible() && roles[it] !in setOf(PREVIEW, ERROR_TEMPLATE) }
+        val visible = visibleDeclarations().filter { roles[it] != ERROR_TEMPLATE }
         visible == listOf(function) && roles[function] == COMPOSABLE && function.hasBlockBody() && !function.hasDeclaredReturnType()
     }
 
@@ -249,6 +264,8 @@ internal class FileOwnerFinder(
         ClassContracts.of(this).interfaces.any { it.qualifiedName?.let(useCases::matches) == true }
 
     private companion object {
+        val FOR_PREVIEWS = setOf(PREVIEW, PREVIEW_HELPER)
+
         /** As in ktlint's `filename`, which also ignores diacritics. */
         val PASCAL_CASE = Regex("""\p{Lu}[\p{L}\d]*""")
     }
@@ -257,7 +274,14 @@ internal class FileOwnerFinder(
 /** Whether other files can see it, the way ktlint's `filename` reads it. */
 internal fun KtNamedDeclaration.isVisible(): Boolean = !hasModifier(KtTokens.PRIVATE_KEYWORD)
 
+/** Whether Kotlin exports it to Swift. */
+internal fun KtNamedDeclaration.isPublic(): Boolean = FunctionBand.of(this) == FunctionBand.PUBLIC
+
 /** Whether the file exports a function or a property, which Swift reaches through a class with the name of the file. */
+internal fun KtFile.hasPublicCallable(): Boolean =
+    declarations.any { (it is KtNamedFunction || it is KtProperty) && (it as KtNamedDeclaration).isPublic() }
+
+/** Whether the file has a function or a property that other files can see. */
 internal fun KtFile.hasVisibleCallable(): Boolean =
     declarations.any { (it is KtNamedFunction || it is KtProperty) && (it as KtNamedDeclaration).isVisible() }
 

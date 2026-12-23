@@ -359,6 +359,35 @@ class FunctionOrderTest {
     }
 
     @Test
+    fun `an ignored declaration does not separate a less visible overload from its more visible one`() {
+        val file = parse("fun load() = 1\ninternal fun sample() = 1\nprivate fun load(x: Int) = x")
+        val (load, sample, other) = file.declarations.filterIsInstance<KtNamedFunction>()
+        fun blocks(ignored: Set<KtNamedFunction>) =
+            FunctionOrder(listOf(load, other), parseRegions(file), leadingRegion = null, ignored) { FunctionBand.of(it) }.blocks
+
+        assertThat(blocks(emptySet())).hasSize(2)
+        assertThat(blocks(setOf(sample)).single().functions).containsExactly(load, other)
+    }
+
+    @Test
+    fun `without a region its functions stand outside, but do not join an overload across its border`() {
+        val file = parse(
+            """
+                // region A
+                private fun load(x: Int) = x
+                // endregion
+                fun load() = 1
+            """.trimIndent(),
+        )
+        val functions = file.declarations.filterIsInstance<KtNamedFunction>()
+        val regions = parseRegions(file)
+        val blocks = FunctionOrder(functions, regions.without(regions.roots.toSet())) { FunctionBand.of(it) }.blocks
+
+        assertThat(blocks.map { it.region }).containsExactly(null, null)
+        assertThat(blocks.map { it.functions }).isEqualTo(functions.map { listOf(it) })
+    }
+
+    @Test
     fun `sends no overload above the region that has to stay first`() {
         val file = parse(
             """
