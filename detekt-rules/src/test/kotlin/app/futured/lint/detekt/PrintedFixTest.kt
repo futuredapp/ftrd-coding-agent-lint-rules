@@ -17,6 +17,8 @@ class PrintedFixTest {
         val originals = Random(SEED).let { random -> List(CLASSES) { RandomClass(random).lines() } }
         val classes = originals.map { FixedClass(it) }
 
+        val leftovers = mutableListOf<String>()
+
         repeat(MAX_ROUNDS) { round ->
             findings(classes).forEach { (index, found) ->
                 val klass = classes[index]
@@ -30,10 +32,18 @@ class PrintedFixTest {
                         it.signature
                     },
                 ).describedAs("round $round, after ${klass.lastFix}\n$klass").doesNotContain(klass.lastSignature)
+                if (klass.hadOneFinding &&
+                    !isInterfaceRegionLeftBehind(klass, found.first())
+                ) {
+                    leftovers +=
+                        "after ${klass.lastFix}\n$klass\n${found.first().message}"
+                }
+                klass.hadOneFinding = found.size == 1
                 runCatching { klass.apply(found.first()) }.onFailure { throw AssertionError("${found.first().message}\n$klass", it) }
             }
         }
 
+        assertThat(leftovers).isEmpty()
         assertThat(findings(classes).map { (index, found) -> "${classes[index]}\n${found.first().message}" }).isEmpty()
         originals.zip(classes).forEach { (before, after) ->
             val members = before.filterNot { it.startsWith("//") }
@@ -41,6 +51,14 @@ class PrintedFixTest {
             assertThat(after.members.filter { it.isInitialization() }).isEqualTo(members.filter { it.isInitialization() })
         }
     }
+
+    /**
+     * The one case where a fix may lead to a new finding: the last public function leaves a region with an interface region in it.
+     * The outer region then has the place of the interface. `InterfaceImplementationRegion` asks to move the inner one out.
+     */
+    private fun isInterfaceRegionLeftBehind(klass: FixedClass, found: Found) =
+        " directly " in klass.lastFix.orEmpty().lines().first() && found.message.startsWith("The region ") &&
+            ", the implementation of an interface, stands above " in found.message
 
     private fun findings(classes: List<FixedClass>): Map<Int, List<Found>> {
         val code =
@@ -78,7 +96,7 @@ private class RandomClass(
 ) {
     private val lines = mutableListOf<String>()
     private val overrides = mutableListOf("onA", "onB", "onC", "onD")
-    private val single = mutableListOf("constructor(p: P0)", "companion object { }")
+    private val single = mutableListOf("constructor(p: P0)", "constructor(p: Q0)", "companion object { }")
     private var number = 0
 
     fun lines(): List<String> {
@@ -128,6 +146,7 @@ private class FixedClass(
 
     private val lines = code.map { Line(it) }.toMutableList()
 
+    var hadOneFinding = false
     var lastSignature: String? = null
         private set
     var lastFix: String? = null
@@ -144,28 +163,32 @@ private class FixedClass(
         lastSignature = found.signature.takeUnless { LATE in fix }
         lastFix = "$fix, in\n$this\n"
         val emptied = DELETE.find(fix)?.let { match -> NAME.findAll(match.groupValues[1]).map { regionNamed(it.value) }.toList() }.orEmpty()
-        val move = fix.replace(DELETE, "").removePrefix("move ")
+        val whole = fix.replace(DELETE, "").removePrefix("move ")
+        // Overloads that part: one goes to the others, one to its section.
+        val leaving = generateSequence(LEAVING.find(whole)) { LEAVING.find(whole.substring(0, it.range.first)) }.toList()
+        val move = (
+            leaving.lastOrNull()?.let {
+                whole.substring(0, it.range.first)
+            } ?: whole
+            ).removeSuffix(OWN_REGION).replace(", directly ", ", ")
         val stray = STRAY.matchEntire(move)
         val target = TARGET.matchEntire(move)
-        // More than one move: `a()` below one thing, and `b()` below another.
-        val severalMoves = if (", and " in move && " out of that region" !in move) PART.findAll(move).toList() else emptyList()
         when {
             LATE in move -> moveInitialization(move)
-            OWN_REGION in move -> moveToOwnRegion(memberNamed(move.substringBefore(" out of")))
             stray != null -> stray.destructured.let { (what, from, side, to) ->
                 put(namedIn(what, regionNamed(from)), side, edgeOf(to, side))
             }
-            target != null && severalMoves.isEmpty() -> moveTo(target)
-            severalMoves.isNotEmpty() -> severalMoves.map { it to edgeOf(it.groupValues[2], "below") }
-                .forEach { (match, edge) -> put(moved(match.groupValues[1]), "below", edge) }
+            target != null -> moveTo(target)
             else -> error(found.message)
         }
+        leaving.asReversed().map {
+            it.destructured
+        }.forEach { (what, side, to) -> put(NAME.findAll(what).toList().map { memberNamed(it.value) }, side, edgeOf(to, side)) }
         emptied.forEach { lines -= setOf(it.start, it.end) }
     }
 
     private fun moveTo(match: MatchResult) {
         val (what, side, to, strays, straySide) = match.destructured
-        val strayTo = match.groupValues.last()
         val leaving = if (strays.isEmpty()) emptyList() else namedIn(strays, regionNamed(to))
         val leavingEdge = if (strays.isEmpty()) null else edgeOf(match.groupValues.last(), straySide)
         put(moved(what), side, edgeOf(to, side))
@@ -178,14 +201,15 @@ private class FixedClass(
         return regionNamed(name).let { if (side == "below") it.end else it.start }
     }
 
-    /** The lines of each thing in the list [what]. What follows `without` belongs to the region before it. */
-    private fun moved(what: String): List<Line> {
-        val (whole, parts) = PART_OF_REGION.findAll(what).map { it.value }.toList().let { parts ->
-            parts.fold(what) { rest, part -> rest.replace(part, "") } to parts
+    /** The lines of each thing in the list [what], in the order of the list. A region can say what it goes without. */
+    private fun moved(what: String): List<Line> = ITEM.findAll(what).toList().flatMap { match ->
+        val name = match.groupValues[1]
+        val without = match.groupValues[2] + match.groupValues[3]
+        when {
+            without.isNotEmpty() -> partOf(regionNamed(name), without)
+            name.startsWith("the region ") -> linesOf(regionNamed(name))
+            else -> listOf(memberNamed(name))
         }
-        return NAME.findAll(whole).map { it.value }.toList().flatMap { name ->
-            if (name.startsWith("the region ")) linesOf(regionNamed(name)) else listOf(memberNamed(name))
-        } + parts.flatMap { part -> partOf(regionNamed(part.substringBefore(" without ")), part.substringAfter(" without ")) }
     }
 
     private fun partOf(region: Markers, without: String): List<Line> {
@@ -209,12 +233,6 @@ private class FixedClass(
         val late = lines.filter { it.text.isInitialization() }.takeLast(count)
         lines -= late.toSet()
         lines.addAll(if (TO_TOP in fix) 0 else lines.indexOfLast { it.text.isInitialization() } + 1, late)
-    }
-
-    private fun moveToOwnRegion(member: Line) {
-        val around = regions().last { member in linesOf(it) }
-        lines -= member
-        lines.addAll(lines.indexOf(around.end) + 1, listOf(Line("// region Own${lines.size}"), member, Line("// endregion")))
     }
 
     private fun linesOf(region: Markers) = lines.subList(lines.indexOf(region.start), lines.indexOf(region.end) + 1).toList()
@@ -265,17 +283,18 @@ private class FixedClass(
     }
 
     private companion object {
-        const val LATE = "which keeps the order of the initialization"
-        const val TO_TOP = "to the top of the class"
-        const val OWN_REGION = "or into a region of its own"
         const val MEMBER = "the final `init` block|the `init` block|the companion object|the secondary constructor|`[^`]+`"
+        const val REGION_NAME = "the region `[^`]+`(?: that starts with (?:$MEMBER))?"
+        const val LATE = "which keeps the order of the initialization"
+        const val OWN_REGION = ", or into a region of its own"
+        const val TO_TOP = "to the top of the class"
+        val LEAVING =
+            Regex(", and ((?:(?:$MEMBER)(?:, | and )?)+)(?: out of (?:$REGION_NAME),)? (?:directly )?(above|below) ($REGION_NAME|$MEMBER)$")
         val REGION = Regex("the region `([^`]+)`(?: that starts with ($MEMBER))?")
         val NAME = Regex("the region `[^`]+`(?: that starts with (?:$MEMBER))?|$MEMBER")
         val DELETE = Regex(", and delete (.+), which (?:is|are) then empty")
         val STRAY = Regex("(.+) out of (the region .+), (above|below) (.+)")
-        const val REGION_NAME = "the region `[^`]+`(?: that starts with (?:$MEMBER))?"
-        val PART_OF_REGION = Regex("$REGION_NAME without .+?(?=(?:, | and )$REGION_NAME without |$)")
-        val PART = Regex("(.+?) below ((?:the region `[^`]+`(?: that starts with (?:$MEMBER))?)|$MEMBER)(?:, and |$)")
+        val ITEM = Regex("($REGION_NAME|$MEMBER)(?: \\(without (.+?)\\)(?=, | and |$)| without (.+)$)?")
         val TARGET = Regex("(.+?)(?: directly)? (above|below) (.+?)(?:, and (.+) out of that region, (above|below) (.+))?")
     }
 }

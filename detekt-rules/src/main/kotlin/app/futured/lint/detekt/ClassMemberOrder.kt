@@ -80,7 +80,8 @@ import org.jetbrains.kotlin.psi.psiUtil.startOffsetSkippingComments
  * - A less visible overload directly next to its more visible one, with no declaration and no region between them. They move together.
  * - Private helpers that a missing marker may have left outside their region. The marker is reported.
  * - A helper that starts the region of an interface. One that starts a region inside it is reported.
- * - The region of an interface inside a region with public functions of the type, because the outer region is the unit.
+ * - The place of an interface region inside a region with public functions of the type, because the outer region is the unit.
+ *   `InterfaceImplementationRegion` reports such a region and asks to move it out.
  * - Production source sets with a name like a test folder, such as `testFlight` or `iosTestFlightMain`.
  *   The shipped config skips them, because the name does not differ from the test folder of a flavor, such as `testDemo`.
  * - Nested type aliases, and code in local classes, anonymous objects, enum entries and scripts.
@@ -240,6 +241,8 @@ private class MemberNames(
 ) {
     private val overloadedNames = declarations.filterIsInstance<KtNamedFunction>()
         .groupingBy { it.name }.eachCount().filterValues { it > 1 }.keys
+    private val finalInitializer = declarations.filterIsInstance<KtClassInitializer>().takeIf { it.size > 1 }?.last()
+    private val hasOneConstructor = declarations.count { it is KtSecondaryConstructor } == 1
 
     /** With its kind, `load()`, a public function, for example. */
     fun described(member: Member): String {
@@ -261,7 +264,7 @@ private class MemberNames(
 
         declaration is KtClassInitializer -> if (isLast) "the final `init` block" else "the `init` block"
 
-        declaration is KtSecondaryConstructor -> "the secondary constructor"
+        declaration is KtSecondaryConstructor -> if (hasOneConstructor) "the secondary constructor" else "`${declaration.label}`"
 
         declaration is KtObjectDeclaration && declaration.isCompanion() -> "the companion object"
 
@@ -270,10 +273,10 @@ private class MemberNames(
 
     fun shown(region: Region): String {
         val inside = declarations.filter { it in region }
-        // Every `init` block has the same name, so it tells no regions apart.
+        // Every `init` block but the final one has the same name, so it tells few regions apart.
         val start = inside.find { it is KtNamedFunction } ?: inside.find { it !is KtClassInitializer } ?: inside.firstOrNull()
         return (if (region.name.isEmpty()) "the region without a name" else "the region `${region.name}`") +
-            if (start != null && regions.hasTwin(region)) " that starts with ${shown(start)}" else ""
+            if (start != null && regions.hasTwin(region)) " that starts with ${shown(start, isLast = start == finalInitializer)}" else ""
     }
 
     fun shown(declarations: List<KtDeclaration>): String = listed(declarations.map { shown(it) })
@@ -281,8 +284,8 @@ private class MemberNames(
     fun listed(names: List<String>): String =
         if (names.size < 2) names.joinToString() else names.dropLast(1).joinToString() + " and " + names.last()
 
-    /** What a region leaves behind when it moves. */
-    fun without(others: List<String>) = if (others.isEmpty()) "" else " without ${listed(others)}"
+    /** What a region in a list leaves behind when it moves. The brackets tell it from the rest of the list. */
+    fun without(others: List<KtDeclaration>) = if (others.isEmpty()) "" else " (without ${shown(others)})"
 
     fun nounOf(declaration: KtDeclaration): String = when (declaration.writtenVisibility()) {
         "internal", "internal or protected" -> "an ${declaration.writtenVisibility()} function"
@@ -313,12 +316,12 @@ private class FixText(
         val (member, anchor) = move
         // A block of functions ends or starts with a less visible overload, which must not lose its neighbor.
         val next = if (move.isDown) anchor.declarations.last() else anchor.first
-        val place = member.block?.let { order.placeIn(arrangement.inPlace.mapNotNull { other -> other.block }, it) }
+        val place = placeOf(member, arrangement)
         val region = anchor.region ?: regions.pathTo(anchor.first).firstOrNull { member.first !in it }
         return when {
             move.isInRegion -> fixInRegion(move, arrangement)
 
-            place != null -> joinOverloads(member.block.functions, place)
+            place != null -> joinOverloads(member.functions, place, arrangement)
 
             region != null -> moveAround(region, move, arrangement)
 
@@ -338,45 +341,81 @@ private class FixText(
     /**
      * The other way to join the initialization: move up the properties and `init` blocks below [member].
      * That is safe as long as they move together, because they pass functions and nested types only.
+     * The constructors below them come along, because they belong above [member] too.
      */
     fun lateInitialization(member: Member, arrangement: Arrangement): LateInitialization {
         val (late, early) = arrangement.inPlace.filter { it.section == Section.INITIALIZATION }.partition { member.isBefore(it) }
         val first = names.shown(late.first())
         val what = if (late.size == 1) first else "the ${late.size} properties and `init` blocks from $first on, in their order,"
         val target = if (early.isEmpty()) "to the top of the class" else "up to the other properties"
+        val constructors = arrangement.inPlace.filter { it.section == Section.CONSTRUCTORS && member.isBefore(it) }.map { it.first }
+        val along = if (constructors.isEmpty()) {
+            ""
+        } else {
+            ", and ${names.shown(constructors)} directly below ${names.shown(late.last().first, isLast = true)}"
+        }
         return LateInitialization(
-            "move $what $target, which keeps the order of the initialization" + deletion(late.map { it.first }, early.lastOrNull()?.first),
+            "move $what $target, which keeps the order of the initialization$along" +
+                deletion(late.map { it.first } + constructors, early.lastOrNull()?.first),
             isSmaller = late.size < arrangement.splitInitialization.size,
         )
     }
 
-    fun joinOverloads(moving: List<KtNamedFunction>, place: OverloadPlace): String {
+    /** Whether the member itself keeps its place, because its functions move inside it or the properties move instead. */
+    fun staysInPlace(move: Move, arrangement: Arrangement): Boolean = move.isInRegion || fixOf(move, arrangement) == null
+
+    /** The place of a [member] next to its overloads that are in their place. */
+    fun placeOf(member: Member, arrangement: Arrangement): OverloadPlace? =
+        member.block?.let { order.placeIn(arrangement.inPlace.mapNotNull { other -> other.block }, it) }
+
+    /** Moves a [function] out of a region of public functions. The nested types at the end of the region it goes to make room. */
+    fun leaveRegion(function: KtNamedFunction, region: Region, arrangement: Arrangement): String {
+        val (place, below) = outside(function, arrangement)
+        return "move ${names.shown(function)} out of ${names.shown(region)}, $place" +
+            (if (below.isEmpty()) ", or into a region of its own" else "") + deletion(listOf(function) + below)
+    }
+
+    /** Above the whole region around [above], unless [function] is in it too. */
+    fun moveToTop(function: KtNamedFunction, above: KtNamedFunction): String {
+        val region = regions.pathTo(above).find { function !in it }
+        return "move ${names.shown(function)} above ${region?.let { names.shown(it) } ?: names.shown(above)}" +
+            deletion(listOf(function), above)
+    }
+
+    fun joinOverloads(moving: List<KtNamedFunction>, place: OverloadPlace, arrangement: Arrangement): String {
         val target = place.region?.let { names.shown(it) } ?: names.shown(place.overload)
-        val leaving = place.leaving.groupBy { names.pluralNounOf(it) }
-            .map { (band, functions) -> ", and ${names.shown(functions)} to the $band" }
+        val leaving = place.leaving.map { it to outside(it, arrangement) }
         return "move ${names.shown(moving - place.leaving.toSet())} directly ${if (place.goesBelow) "below" else "above"} $target" +
-            leaving.joinToString("") + deletion(moving, place.overload)
+            leaving.joinToString("") { (function, to) -> ", and ${names.shown(function)} ${to.first}" } +
+            deletion(moving + leaving.flatMap { (_, to) -> to.second }, place.overload)
     }
 
     /**
      * The last property is in the region too, maybe in a smaller region there. A function from outside that one goes below it.
+     * When the functions would go to two places, or below a region that holds more than properties, their order can change.
+     * Then the result is null, and the property moves instead.
      * A smaller region above the property moves with its functions, because its name can say whose functions it holds.
      */
-    private fun fixInRegion(move: Move, arrangement: Arrangement): String {
+    private fun fixInRegion(move: Move, arrangement: Arrangement): String? {
         val anchor = move.anchor.first
-        val initialization = arrangement.members.filter { it.section == Section.INITIALIZATION }.map { it.first }
-        val moves = move.functionsAbove.groupBy { function -> regions.pathTo(anchor).find { function !in it } }.map { (inner, functions) ->
-            val (nested, single) = functions.groupBy { function -> regions.pathTo(function).find { anchor !in it } }.toList()
-                .partition { (region) -> region != null }
-            val whole = nested.mapNotNull { (region) -> region }.map { region -> region to initialization.filter { it in region } }
-            // Those without something come last, so that the list says what they leave behind.
-            val shown = single.flatMap { it.second }.map { names.shown(it) } +
-                whole.sortedBy {
-                    it.second.size
-                }.map { (region, staying) -> names.shown(region) + names.without(staying.map { names.shown(it) }) }
-            "${names.listed(shown)} below ${inner?.let { names.shown(it) } ?: names.shown(anchor, isLast = true)}"
+        val inner = move.functionsAbove.map { function -> regions.pathTo(anchor).find { function !in it } }.distinct()
+        val holdsMore = inner.first()?.let { region ->
+            arrangement.members.any {
+                it.section != Section.INITIALIZATION &&
+                    (it.declarations + it.first).any { member -> member in region }
+            }
         }
-        return "move ${moves.joinToString(", and ")}"
+        if (inner.size > 1 || holdsMore == true) return null
+
+        val initialization = arrangement.members.filter { it.section == Section.INITIALIZATION }.map { it.first }
+        // In source order, so that a helper stays below its operation.
+        val shown = move.functionsAbove.map { function ->
+            val region = regions.pathTo(function).find { anchor !in it }
+            region?.let { names.shown(it) + names.without(initialization.filter { property -> property in it }) } ?: names.shown(function)
+        }
+        return "move ${names.listed(shown.distinct())} below ${inner.single()?.let {
+            names.shown(it)
+        } ?: names.shown(anchor, isLast = true)}"
     }
 
     /**
@@ -406,11 +445,32 @@ private class FixText(
         }
     }
 
+    /** Where an internal or protected [function] goes, and the types that have to go below it. */
+    private fun outside(function: KtNamedFunction, arrangement: Arrangement): Pair<String, List<KtDeclaration>> {
+        val place = order.placeOutside(arrangement.inPlace.mapNotNull { it.block }, function)
+        val above = arrangement.inPlace.lastOrNull {
+            it.section <= Section.INTERNAL_OR_PROTECTED && (it.region != null || function !in it.functions)
+        }
+        val region = regions.pathTo(above?.first ?: function).firstOrNull()
+        val below = arrangement.inPlace
+            .filter { region != null && it.region == null && it.section > Section.INTERNAL_OR_PROTECTED && it.first in region }
+            .map { it.first }
+        return when {
+            place != null -> "directly ${if (place.goesBelow) "below" else "above"} ${names.shown(place.overload)}" to emptyList()
+            region == null -> "below ${names.shown(checkNotNull(above).declarations.last(), isLast = true)}" to emptyList()
+            below.isEmpty() -> "below ${names.shown(region)}" to emptyList()
+            else -> "below ${names.shown(
+                region,
+            )}, and ${names.shown(below)} out of ${names.shown(region)}, below ${names.shown(function)}" to
+                below
+        }
+    }
+
     /** A region moves without its other members, because each of them has a place of its own. */
     private fun movedPart(member: Member, arrangement: Arrangement): String {
         val region = member.region ?: return names.shown(member.declarations)
-        return names.shown(region) +
-            names.without(arrangement.members.filter { it != member && it.first in region }.map { names.shown(it) })
+        val others = arrangement.members.filter { it != member && it.first in region }.map { names.shown(it) }
+        return names.shown(region) + if (others.isEmpty()) "" else " without ${names.listed(others)}"
     }
 
     private fun deletion(member: Member, next: KtDeclaration? = null) = deletion(member.declarations, next, member.region)
@@ -476,8 +536,26 @@ private class ClassLayout(
         return regions.problems.map { LayoutProblem("region marker ${it.identity}", it.marker, klass, it.messageIn(name)) } +
             listOfNotNull(entryPoint?.takeIf { !isEntryPointFirst }?.let { lateEntryPoint(it) }) +
             moves.map { position(it, arrangement) } +
-            content.map { regionContent(it) } +
-            order.separatedOverloads(arrangement.inPlace.mapNotNull { it.block }).map { overload(it) }
+            content.map { regionContent(it, arrangement) } +
+            order.separatedOverloads(blocksAfter(moves, arrangement)).map { overload(it, arrangement) }
+    }
+
+    /**
+     * The blocks in the order that the [moves] lead to. So overloads that a region separates are reported together with its position.
+     * A function that goes to its overloads is not among them.
+     */
+    private fun blocksAfter(moves: List<Move>, arrangement: Arrangement): List<FunctionBlock> {
+        val members = arrangement.inPlace.toMutableList()
+        val (staying, moving) = moves.partition { fixes.staysInPlace(it, arrangement) }
+        members += staying.map { it.member }
+        members.sortBy { it.offset }
+        val (down, up) = moving.filter { fixes.placeOf(it.member, arrangement) == null }.partition { it.isDown }
+        up.forEach { members.add(members.indexOf(it.anchor).coerceAtLeast(0), it.member) }
+        down.asReversed().forEach { move ->
+            val region = regions.pathTo(move.anchor.first).firstOrNull { move.member.first !in it }
+            members.add(members.indexOfLast { it == move.anchor || region?.contains(it.first) == true } + 1, move.member)
+        }
+        return members.mapNotNull { it.block }
     }
 
     /** A region in the region of an interface groups its overrides, whose order and owners belong to the interface rule. */
@@ -553,15 +631,13 @@ private class ClassLayout(
         )
     }
 
-    /** Two regions can have one name. Then the first function tells them apart, because their order can change. */
-    private fun identityOf(member: Member): String {
-        val region = member.region ?: return member.main.label
-        return "region ${region.name}" + if (regions.hasTwin(region)) " ${member.first.label}" else ""
-    }
+    /** A region has its first function too, because another region can have the same name, now or later. */
+    private fun identityOf(member: Member): String =
+        member.region?.let { "region ${it.name} ${member.stayingFunctions.first().label}" } ?: member.main.label
 
     private fun moveOf(member: Member, arrangement: Arrangement): Move {
         val around = arrangement.betweenFunctions[member]
-        val candidates = (arrangement.inPlace - arrangement.constructorsInRegions.toSet() + listOfNotNull(around)).distinct().sortedBy {
+        val candidates = (arrangement.inPlace + listOfNotNull(around)).distinct().sortedBy {
             it.offset
         }
         val above = candidates.lastOrNull { it.section < member.section && (member.isBefore(it) || it == around) }
@@ -584,11 +660,11 @@ private class ClassLayout(
     private fun lateEntryPoint(function: KtNamedFunction): LayoutProblem {
         val message = "${names.shown(function)} is not the first function of the use case $name. " +
             "Why: it is the only way in, so a reader starts there and reads the helpers after it. " +
-            "Fix: move ${names.shown(function)} above ${names.shown(functions.first())}."
+            "Fix: ${fixes.moveToTop(function, above = functions.first())}."
         return problem("position", function, message)
     }
 
-    private fun regionContent(problem: RegionContentProblem): LayoutProblem {
+    private fun regionContent(problem: RegionContentProblem, arrangement: Arrangement): LayoutProblem {
         val function = names.shown(problem.function)
         val region = names.shown(problem.region)
         val noun = names.nounOf(problem.function)
@@ -601,16 +677,15 @@ private class ClassLayout(
             RegionContentProblem.Kind.OTHER_BAND ->
                 "$function, $noun, is in $region of $name, which holds ${names.pluralNounOf(problem.anchor)}. " +
                     "Why: a region counts as one block in the order of the class, so it can't hold two of its sections. " +
-                    "Fix: move $function out of the region to the ${names.pluralNounOf(problem.function)}, or into a region of its own" +
-                    "${fixes.deletion(problem.functions)}."
+                    "Fix: ${fixes.leaveRegion(problem.function, problem.region, arrangement)}."
         }
         return problem("region content", problem.function, message)
     }
 
-    private fun overload(problem: SeparatedOverload): LayoutProblem {
+    private fun overload(problem: SeparatedOverload, arrangement: Arrangement): LayoutProblem {
         val message = "${names.shown(problem.function)} is separated from its overload ${names.shown(problem.overload)} in $name. " +
             "Why: a reader who finds one overload takes it for the only one. " +
-            "Fix: ${fixes.joinOverloads(problem.moving, problem.place)}."
+            "Fix: ${fixes.joinOverloads(problem.moving, problem.place, arrangement)}."
         return problem("overload", problem.function, message)
     }
 

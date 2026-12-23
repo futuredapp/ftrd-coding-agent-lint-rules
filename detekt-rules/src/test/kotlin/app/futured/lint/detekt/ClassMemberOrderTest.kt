@@ -363,7 +363,7 @@ class ClassMemberOrderTest {
 
             assertThat(findings("class A {\n$whole\n}").map { it.entity.signature }).containsExactlyInAnyOrder(
                 "A\$position companion object",
-                "A\$position region All",
+                "A\$position region All load()",
                 "A\$region content sync()",
             )
         }
@@ -418,6 +418,27 @@ class ClassMemberOrderTest {
                 fun load() = Unit
                 // endregion
                 """,
+            )
+        }
+
+        @Test
+        fun `names the constructor when the class has more than one`() {
+            assertMoves(
+                """
+                fun load() = 1
+                constructor(id: Int)
+                constructor(text: String)
+                """,
+                "`load()` -> below `constructor(String)`",
+            )
+            assertMoves(
+                """
+                constructor(id: Int)
+                fun load() = 1
+                fun save() = 1
+                constructor(text: String)
+                """,
+                "`constructor(String)` -> above `load()`",
             )
         }
 
@@ -1037,7 +1058,7 @@ class ClassMemberOrderTest {
                 internal fun load(name: String) = name
                 fun save() = 1
                 """,
-                "move `load(Int)` directly below `load()`, and `load(String)` to the internal functions",
+                "move `load(Int)` directly below `load()`, and `load(String)` below `save()`",
                 """
                 // region Load
                 fun open() = 1
@@ -1048,6 +1069,56 @@ class ClassMemberOrderTest {
                 fun save() = 1
                 internal fun load(name: String) = name
                 """,
+            )
+        }
+
+        @Test
+        fun `puts no overloads above a region that starts with a property`() {
+            val code = """
+                class A {
+                    // region Load
+                    val x = 1
+                    fun load() = 1
+                    fun sync() = 1
+                    // endregion
+                    fun save() = 1
+                    fun load(id: Int) = id
+                    internal fun load(name: String) = name
+                }
+            """
+
+            assertThat(
+                messages(code).single(),
+            ).endsWith("Fix: move `load(Int)` directly below `load()`, and `load(String)` below `save()`.")
+        }
+
+        @Test
+        fun `reports the overloads that a region separates once it is in its place`() {
+            assertMoves(
+                """
+                fun load() = 1
+                fun sync() = 1
+                private fun help() = 1
+                private fun trim() = 1
+                // region Work
+                fun save() = 1
+                fun load(id: Int) = id
+                // endregion
+                """,
+                "the region `Work` -> above `help()`",
+                "`load(Int)` directly -> below `load()`",
+            )
+            assertMoves(
+                """
+                // region Work
+                fun load() = 1
+                fun save() = 1
+                fun load(id: Int) = id
+                // endregion
+                val x = 1
+                """,
+                "the region `Work` -> below `x`",
+                "`load(Int)` directly -> below `load()`",
             )
         }
 
@@ -1327,7 +1398,7 @@ class ClassMemberOrderTest {
                     val y = 1
                     // endregion
                 """,
-                fix = "move `save()` and the region `Actions` without `x` below `y`",
+                fix = "move `save()` and the region `Actions` (without `x`) below `y`",
                 after = """
                     // region Save
                     val x = 1
@@ -1339,6 +1410,171 @@ class ClassMemberOrderTest {
                     // endregion
                 """,
                 header = "interface Actions { fun onClick() }\nclass A : Actions",
+            )
+        }
+
+        @Test
+        fun `a move below the last property keeps the order of functions and regions`() {
+            assertFixes(
+                before = """
+                    // region Work
+                    // region Save
+                    fun save() = help()
+                    // endregion
+                    private fun help() = 1
+                    val x = 1
+                    // endregion
+                """,
+                fix = "move the region `Save` and `help()` below `x`",
+                after = """
+                    // region Work
+                    val x = 1
+                    // region Save
+                    fun save() = help()
+                    // endregion
+                    private fun help() = 1
+                    // endregion
+                """,
+            )
+            assertFixes(
+                before = """
+                    // region Work
+                    // region Save
+                    val x = 1
+                    fun save() = help()
+                    // endregion
+                    private fun help() = 1
+                    val y = 1
+                    // endregion
+                """,
+                fix = "move the region `Save` (without `x`) and `help()` below `y`, " +
+                    "and keep the properties and `init` blocks in their order",
+                after = """
+                    // region Work
+                    val x = 1
+                    val y = 1
+                    // region Save
+                    fun save() = help()
+                    // endregion
+                    private fun help() = 1
+                    // endregion
+                """,
+            )
+        }
+
+        @Test
+        fun `moves the property when the functions above it have two places to go`() {
+            assertFixes(
+                before = """
+                    // region Work
+                    fun save() = 1
+                    // region Data
+                    private fun help() = 1
+                    val x = 1
+                    // endregion
+                    fun load() = 1
+                    // endregion
+                """,
+                fix = "move `x` to the top of the class, which keeps the order of the initialization",
+                after = """
+                    val x = 1
+                    // region Work
+                    fun save() = 1
+                    // region Data
+                    private fun help() = 1
+                    // endregion
+                    fun load() = 1
+                    // endregion
+                """,
+            )
+        }
+
+        @Test
+        fun `moves the property when its own region also holds a helper or a type`() {
+            listOf("private fun help() = 1", "class Args").forEach { other ->
+                val code = """
+                    class A {
+                        // region Work
+                        fun save() = 1
+                        // region Data
+                        val x = 1
+                        $other
+                        // endregion
+                        // endregion
+                    }
+                """
+
+                assertThat(messages(code).first())
+                    .endsWith("Fix: move `x` to the top of the class, which keeps the order of the initialization.")
+            }
+        }
+
+        @Test
+        fun `takes the constructor along when the property has to move`() {
+            assertFixes(
+                before = """
+                    fun load() = 1
+                    // region Work
+                    val x = 1
+                    constructor() : this(1)
+                    internal fun save() = 1
+                    // endregion
+                """,
+                fix = "move `x` to the top of the class, which keeps the order of the initialization, " +
+                    "and the secondary constructor directly below `x`",
+                after = """
+                    val x = 1
+                    constructor() : this(1)
+                    fun load() = 1
+                    // region Work
+                    internal fun save() = 1
+                    // endregion
+                """,
+                header = "class A(id: Int)",
+            )
+        }
+
+        @Test
+        fun `sends a function past a region that starts with a constructor`() {
+            assertFixes(
+                before = """
+                    fun load() = 1
+                    val x = 1
+                    // region Work
+                    constructor() : this(1)
+                    fun save() = 1
+                    // endregion
+                """,
+                fix = "move `load()` below the region `Work`",
+                after = """
+                    val x = 1
+                    // region Work
+                    constructor() : this(1)
+                    fun save() = 1
+                    // endregion
+                    fun load() = 1
+                """,
+                header = "class A(id: Int)",
+            )
+        }
+
+        @Test
+        fun `says where a function of another section goes when it leaves its region`() {
+            fun fix(vararg rest: String): String {
+                val region = listOf("// region Work", "fun load() = 1", "internal fun sync() = 1", "// endregion")
+                return messages((listOf("class A {") + region + rest + "}").joinToString("\n")).single().substringAfter("Fix: ")
+            }
+            val out = "move `sync()` out of the region `Work`"
+
+            assertThat(fix("class Args")).isEqualTo("$out, below the region `Work`, or into a region of its own.")
+            assertThat(fix("fun save() = 1", "private fun help() = 1"))
+                .isEqualTo("$out, below `save()`, or into a region of its own.")
+            assertThat(fix("internal fun open() = 1", "internal fun sync(id: Int) = 1", "internal fun trim() = 1"))
+                .isEqualTo("$out, directly below `sync(Int)`, or into a region of its own.")
+            val types = arrayOf("// region Save", "fun save() = 1", "// region Types", "class Args", "// endregion", "// endregion")
+            assertThat(fix(*types)).isEqualTo(
+                "$out, below the region `Save`, and `Args` out of the region `Save`, below `sync()`, " +
+                    "and delete the region `Types`, which is then empty.",
             )
         }
 
@@ -1382,6 +1618,24 @@ class ClassMemberOrderTest {
 
             assertThat(moves(code)).singleElement().asString()
                 .startsWith("`load()` -> below the region `Work` that starts with `y`")
+        }
+
+        @Test
+        fun `tells two regions with one name and only init blocks apart`() {
+            val code = """
+                class A {
+                    // region Work
+                    init { }
+                    // endregion
+                    fun load() = 1
+                    // region Work
+                    init { }
+                    // endregion
+                }
+            """
+
+            assertThat(moves(code)).singleElement().asString()
+                .startsWith("`load()` -> below the region `Work` that starts with the final `init` block")
         }
 
         @Test
@@ -1431,6 +1685,36 @@ class ClassMemberOrderTest {
                     "Why: it is the only way in, so a reader starts there and reads the helpers after it. " +
                     "Fix: move `execute()` above `help()`.",
             )
+        }
+
+        @Test
+        fun `a late execute leaves no empty region and enters none`() {
+            val header = "class A : com.example.core.usecase.UseCase<Unit, Int> {"
+            fun fixes(body: String) = messages("$header\n${body.trimIndent()}\n}", useCase).map { it.substringAfter("Fix: ") }
+
+            val alone = """
+                private fun help() = 1
+                // region Run
+                override suspend fun execute(args: Unit) = help()
+                // endregion
+            """
+            assertThat(fixes(alone))
+                .containsExactly("move `execute()` above `help()`, and delete the region `Run`, which is then empty.")
+
+            val belowRegion = """
+                // region Helpers
+                private fun help() = 1
+                // endregion
+                override suspend fun execute(args: Unit) = help()
+            """
+            assertThat(fixes(belowRegion)).containsExactly("move `execute()` above the region `Helpers`.")
+            val fixed = """
+                override suspend fun execute(args: Unit) = help()
+                // region Helpers
+                private fun help() = 1
+                // endregion
+            """
+            assertThat(fixes(fixed)).isEmpty()
         }
 
         @Test
@@ -1671,6 +1955,17 @@ class ClassMemberOrderTest {
             assertThat(identities(swapped)).containsExactly(*both.reversedArray())
             val firstIsRight = code.replace("private fun a()", "fun a()")
             assertThat(identities(firstIsRight)).containsExactly("A\$position region Helpers b()")
+        }
+
+        @Test
+        fun `a second region with the name keeps the identity of the first`() {
+            fun helpers(name: String) = "// region Helpers\nprivate fun $name() = 1\n// endregion"
+            val one = listOf("class A {", helpers("a"), "fun load() = 1", "fun save() = 1").joinToString("\n")
+            val two = one + "\n" + helpers("b")
+
+            assertThat(identities("$one\n}")).containsExactly("A\$position region Helpers a()")
+            assertThat(identities("$two\n}")).containsExactly("A\$position region Helpers a()")
+            assertThat(messages("$one\n}").single()).startsWith("The region `Helpers`, a group of private functions,")
         }
 
         private fun identities(code: String) = findings(code).map { it.entity.signature }
