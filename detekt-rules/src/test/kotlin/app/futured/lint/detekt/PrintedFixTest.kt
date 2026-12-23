@@ -443,11 +443,10 @@ internal class FixedClass(
             val isMakingRoom = leaves != null && steps.isNotEmpty()
             val moving = readMoving(what, place, leaves)
             val putting = readPlace(place)
-            val isDone = readIsDone(place)
+            val isDone = readIsDone(place, leaves)
             steps += {
                 val whatMoves = moving().filter { !isMakingRoom || it in linesOf(checkNotNull(leaves)) }
-                val hasLeft = leaves == null || whatMoves.none { it in linesOf(leaves) }
-                if (whatMoves.isNotEmpty() && !(hasLeft && isDone(whatMoves))) {
+                if (whatMoves.isNotEmpty() && !isDone(whatMoves)) {
                     lines -= whatMoves.toSet()
                     lines.addAll(putting(), whatMoves)
                     moved += whatMoves
@@ -466,14 +465,15 @@ internal class FixedClass(
 
     /**
      * Returns whether another fix has moved something already, so that it stands below or above what this [place] names.
-     * That is not enough for what has to leave a region, because it can have moved together with that region.
+     * What has to [leave][from] a region must be outside it too, because it can have moved together with that region.
      */
-    private fun readIsDone(place: String): (List<Line>) -> Boolean {
+    private fun readIsDone(place: String, from: Markers?): (List<Line>) -> Boolean {
         val (side, name) = LOOSE.matchEntire(place)?.destructured ?: return { false }
         val edge = edgeOf(name, side)
         return { what ->
+            val stillInside = from?.let { linesOf(it) }.orEmpty()
             what.all {
-                it in moved &&
+                it in moved && it !in stillInside &&
                     if (side == "below") lines.indexOf(it) > lines.indexOf(edge) else lines.indexOf(it) < lines.indexOf(edge)
             }
         }
