@@ -77,6 +77,68 @@ class PrintedFixTest {
         assertThat(leftovers.take(SHOWN)).describedAs("${leftovers.size} in all").isEmpty()
     }
 
+    @Test
+    fun `a fix leads to the right one of two regions when one of a name stands inside the other`() {
+        val classes = listOf(
+            // The outer region is the place.
+            """
+                // region Two
+                // region Two
+                fun help0(p: P0) = 1
+                class T1 { }
+                // endregion
+                override fun onD() = Unit
+                // endregion
+            """,
+            // The same place, and each starts with a function of its own.
+            """
+                // region Two
+                fun save0(p: P0) = 1
+                // region Two
+                fun help1(p: P1) = 1
+                class T2 { }
+                // endregion
+                fun save3(p: P3) = 1
+                // endregion
+            """,
+            // The whole outer region moves.
+            """
+                // region Two
+                // region Two
+                private fun help0(p: P0) = 1
+                // endregion
+                private fun save1(p: P1) = 1
+                // endregion
+                fun load(p: P2) = 1
+                fun find(p: P3) = 1
+                fun save4(p: P4) = 1
+            """,
+            // Three of them.
+            """
+                // region Two
+                // region Two
+                // region Two
+                fun help0(p: P0) = 1
+                class T1 { }
+                // endregion
+                fun save2(p: P2) = 1
+                // endregion
+                fun save3(p: P3) = 1
+                // endregion
+            """,
+        ).map { FixedClass(it.trimIndent().lines()) }
+
+        val report = findings(classes)
+        assertThat(report.keys).hasSize(classes.size)
+        report.forEach { (index, found) -> classes[index].apply(found) }
+
+        assertThat(
+            findings(classes).map { (index, found) ->
+                "after ${classes[index].lastFix}\n${classes[index]}\n${found.first().message}"
+            },
+        ).isEmpty()
+    }
+
     /**
      * The one case where a fix may lead to a new finding: the last public function leaves a region with an interface region in it.
      * The outer region then has the place of the interface. `InterfaceImplementationRegion` asks to move the inner one out.
@@ -142,11 +204,10 @@ private class RandomClass(
         return lines
     }
 
-    /** A region inside [outer] has another name. Two that start at the same function could not be told apart. */
-    private fun region(outer: String? = null) {
-        val name = (listOf("Work", "Work", "Save", "Actions", "Other") - setOfNotNull(outer)).random(random)
+    private fun region(isInside: Boolean = false) {
+        val name = listOf("Work", "Work", "Save", "Actions", "Other").random(random)
         lines += "// region $name"
-        repeat(random.nextInt(1, 5)) { if (outer == null && random.nextInt(4) == 0) region(name) else member() }
+        repeat(random.nextInt(1, 5)) { if (!isInside && random.nextInt(4) == 0) region(isInside = true) else member() }
         lines += "// endregion"
     }
 
@@ -238,7 +299,7 @@ internal class FixedClass(
                     moved += whatMoves
                 }
             }
-            source = TARGET.matchEntire(place)?.groupValues?.get(2)?.let { namesIn(it).first() }?.takeIf { it.startsWith(REGION) }
+            source = TARGET.matchEntire(place)?.groupValues?.get(2)?.let { namesIn(it).first() }?.takeIf { it.matches(REGION) }
                 ?.let { regionNamed(it) } ?: leaves
         }
         return {
@@ -269,10 +330,10 @@ internal class FixedClass(
         }
         val items = ITEM.findAll(what).toList()
         // Every `init` block has the same name, so all members of the list are read together.
-        val members = membersNamed(items.map { it.groupValues[1] }.filterNot { it.startsWith(REGION) }, from).toMutableList()
+        val members = membersNamed(items.map { it.groupValues[1] }.filterNot { it.matches(REGION) }, from).toMutableList()
         val parts = items.map { match ->
             val (name, inBrackets, open) = match.destructured
-            if (name.startsWith(REGION)) {
+            if (name.matches(REGION)) {
                 readRegion(regionNamed(name), namesIn(inBrackets + open))
             } else {
                 members.removeAt(0).let {
@@ -284,7 +345,7 @@ internal class FixedClass(
     }
 
     private fun readRegion(region: Markers, without: List<String>): () -> List<Line> {
-        val (nested, members) = without.partition { it.startsWith(REGION) }
+        val (nested, members) = without.partition { it.matches(REGION) }
         val stayingRegions = nested.map { regionNamed(it) }
         val staying = membersNamed(members, region)
         return { partOf(region, stayingRegions.flatMap { linesOf(it) } + staying) }
@@ -345,7 +406,7 @@ internal class FixedClass(
 
     /** The line to go [side] of, where a region counts with its markers. */
     private fun edgeOf(name: String, side: String): Line =
-        if (name.startsWith(REGION)) regionNamed(name).let { if (side == "below") it.end else it.start } else memberNamed(name)
+        if (name.matches(REGION)) regionNamed(name).let { if (side == "below") it.end else it.start } else memberNamed(name)
 
     private fun linesOf(region: Markers): List<Line> =
         if (region.start in lines) lines.subList(lines.indexOf(region.start), lines.indexOf(region.end) + 1).toList() else emptyList()
@@ -361,10 +422,19 @@ internal class FixedClass(
 
     private fun namesIn(names: String) = NAME.findAll(names).map { it.value }.toList()
 
+    /** The innermost region that fits the words, because a reader finds that one first. */
     private fun regionNamed(name: String): Markers {
-        val (label, first) = checkNotNull(TWIN.matchEntire(name)) { name }.destructured
+        val (level, label, first) = checkNotNull(TWIN.matchEntire(name)) { name }.destructured
         val twins = regions().filter { it.start.text == "// region $label" }
-        return if (first.isEmpty()) twins.single() else twins.first { startOf(it).let { start -> start in linesNamed(first) } }
+        return twins.filter { twin ->
+            val around = twins.count { it != twin && twin.start in linesOf(it) }
+            when (level) {
+                "" -> true
+                "outer " -> around == 0 && twins.any { it != twin && it.start in linesOf(twin) }
+                "inner " -> around > 0 && twins.none { it != twin && it.start in linesOf(twin) }
+                else -> around + 1 == level.takeWhile { it.isDigit() }.toInt()
+            }
+        }.first { first.isEmpty() || startOf(it) in linesNamed(first) }
     }
 
     private fun startOf(region: Markers) = linesOf(region).filterNot { it.text.startsWith("//") }.let { inside ->
@@ -394,16 +464,17 @@ internal class FixedClass(
 
     private companion object {
         const val INIT = "init { }"
-        const val REGION = "the region "
+        val REGION = Regex("^the (?:$LEVEL)?region .*")
+        const val LEVEL = "outer |inner |\\d+(?:nd|rd|th) outermost "
         const val MEMBER = "the final `init` block|the `init` block|the companion object|the secondary constructor|`[^`]+`"
-        const val REGION_NAME = "the region `[^`]+`(?: that starts with (?:$MEMBER))?"
+        const val REGION_NAME = "the (?:$LEVEL)?region `[^`]+`(?: that starts with (?:$MEMBER))?"
         const val LIST = "(?:$REGION_NAME|$MEMBER)(?:(?:, | and )(?:$REGION_NAME|$MEMBER))*"
         const val COUNT = "the \\d+ (?:public|internal or protected|private) functions"
         const val OTHERS = "(?:$REGION_NAME|$MEMBER|$COUNT)(?:(?:, | and )(?:$REGION_NAME|$MEMBER|$COUNT))*"
         val KIND = Regex("the \\d+ (public|internal or protected|private) functions")
         val START_OF_KIND = mapOf("public" to "fun ", "internal or protected" to "internal fun ", "private" to "private fun ")
         val LATE = Regex("^to the top of the class(?!, above)|^up to the other properties")
-        val TWIN = Regex("the region `([^`]+)`(?: that starts with ($MEMBER))?")
+        val TWIN = Regex("the ($LEVEL|)region `([^`]+)`(?: that starts with ($MEMBER))?")
         val NAME = Regex("$REGION_NAME|$MEMBER")
         val DELETE = Regex(", and delete ($LIST)(?:, which (?:is|are) then empty| once (?:it is|they are) empty)")
         val ITEM = Regex("($REGION_NAME|$MEMBER)(?: \\(without (.+?)\\)(?=, | and |$)| without (.+)$)?")
