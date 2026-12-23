@@ -36,12 +36,26 @@ internal class FileFixText(
         val siblings = checkNotNull(node.parent).children
         val index = siblings.indexOf(node)
         val run = siblings.take(index).takeLastWhile { !isAnchor(it) } + siblings.drop(index).takeWhile { !isAnchor(it) }
-        val above = siblings.getOrNull(siblings.indexOf(run.first()) - 1)?.let { stepNextTo(it, run, own, isBelow = true) }
-        val below = siblings.getOrNull(siblings.indexOf(run.last()) + 1)?.let { stepNextTo(it, run, own, isBelow = false) }
+        fun step(anchor: FileNode?, isBelow: Boolean) =
+            anchor?.let { stepNextTo(it, run, own, passedBy(node, it, run), isBelow) }
+        val above = step(siblings.getOrNull(siblings.indexOf(run.first()) - 1), isBelow = true)
+        val below = step(siblings.getOrNull(siblings.indexOf(run.last()) + 1), isBelow = false)
         val sides = if (target.placementOf(node)?.isBelow == true) listOf(above, below) else listOf(below, above)
         return sides.filterNotNull().minWith(
             compareBy({ step -> step.nodes.count { target.placementOf(it) == null } }, { countInTheWay(it, node, above, below) }),
         )
+    }
+
+    /**
+     * The functions that the region [node] leaves behind on its way to the [anchor], although they belong on its other side.
+     * They would be members of their own then, and in the majority they would send the region back. So they come along.
+     */
+    private fun passedBy(node: FileNode, anchor: FileNode, run: List<FileNode>): List<FileNode> {
+        val leftBehind = target.leftBehind[node.region].orEmpty().filterIsInstance<KtNamedFunction>()
+        if (leftBehind.isEmpty()) return emptyList()
+        val isDown = declarations.indexOf(node.declarations.first()) < declarations.indexOf(anchor.source.firstOrNull())
+        val wrongSide = if (isDown) run.dropWhile { it != node } else run.takeWhile { it != node }
+        return wrongSide.filter { it.declaration in leftBehind }
     }
 
     /** What would still stand between [node] and its right place after this [step] alone, because it needs a fix of its own. */
@@ -57,10 +71,11 @@ internal class FileFixText(
     private fun isAnchor(node: FileNode): Boolean = target.placementOf(node) == null && !target.isLeftBehind(node)
 
     /** From the far end of [run] to the [anchor]: what has to stand between them comes along. */
-    private fun stepNextTo(anchor: FileNode, run: List<FileNode>, own: Set<FileNode>, isBelow: Boolean): Step {
+    private fun stepNextTo(anchor: FileNode, run: List<FileNode>, own: Set<FileNode>, passed: List<FileNode>, isBelow: Boolean): Step {
+        val chosen = own + passed
         val nodes = mutableListOf<FileNode>()
         for (next in if (isBelow) run.asReversed() else run) {
-            if (next in own || isUnreported(next) || nodes.any { mustStandBetween(next, it) }) nodes += next
+            if (next in chosen || isUnreported(next) || nodes.any { mustStandBetween(next, it) }) nodes += next
         }
         return Step(
             nodes = if (isBelow) nodes.asReversed() else nodes,

@@ -1143,6 +1143,41 @@ class FileDeclarationOrderTest {
         }
 
         @Test
+        fun `a region takes along the functions that would send it back`() {
+            val code = """
+                // region Save
+                internal fun a() = 1
+                internal fun b() = 1
+                internal fun c() = 1
+                fun save() = 1
+                // endregion
+                class Helper
+            """
+            assertThat(moves(findings(code, "Text.kt"))).contains(
+                "the region `Save` (without `a()`, `b()` and `c()`), `a()`, `b()` and `c()` below `Helper` in this order",
+            )
+        }
+
+        @Test
+        fun `a region stays when only an overload that joins another one stands below it`() {
+            val code = """
+                fun load() = 1
+                fun save() = 1
+                // region Work
+                internal fun find() = 1
+                // endregion
+                // region Main
+                fun load(x: Int) = x
+                // endregion
+            """
+            assertMoves(
+                code,
+                "Text.kt",
+                "`load(Int)` directly below `load()`, and delete the region `Main`, which is then empty",
+            )
+        }
+
+        @Test
         fun `the main declaration and its previews stay in one region`() {
             val code = """
                 // region Card

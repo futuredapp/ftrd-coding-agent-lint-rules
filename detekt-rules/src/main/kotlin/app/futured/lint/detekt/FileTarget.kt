@@ -130,7 +130,7 @@ internal class FileTarget(
             val siblings = checkNotNull(node.parent).children
             val index = siblings.indexOf(node)
             val run = siblings.take(index).takeLastWhile { it in placements } + siblings.drop(index).takeWhile { it in placements }
-            val makesOthersMove = run.any { placements[it]?.isStray == true } || node.region in leftBehind
+            val makesOthersMove = run.any { placements[it]?.isStray == true } || leftBehind[node.region].orEmpty().isNotEmpty()
             val above = siblings.take(index).lastOrNull { it !in placements }?.let { source.nodeLike(it) }
             val below = siblings.drop(index + 1).firstOrNull { it !in placements }?.let { source.nodeLike(it) }
             val places = before.parent?.children.orEmpty()
