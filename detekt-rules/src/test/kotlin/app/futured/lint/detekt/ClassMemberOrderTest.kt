@@ -199,8 +199,8 @@ class ClassMemberOrderTest {
                     fun load() = 1
                     fun save() = 1
                 """,
-                "the companion object -> below `save()`",
-                "`help()` -> below `save()`",
+                "the companion object directly -> below `save()`, after `help()`, which also goes there",
+                "`help()` directly -> below `save()`",
             )
         }
 
@@ -868,8 +868,8 @@ class ClassMemberOrderTest {
                     fun load() = load(1)
                     fun save() = 1
                 """,
-                "`load(Int)` -> below `save()`",
-                "`Args` -> below `save()`",
+                "`load(Int)` directly -> below `save()`",
+                "`Args` directly -> below `save()`, after `load(Int)`, which also goes there",
             )
         }
 
@@ -1339,7 +1339,10 @@ class ClassMemberOrderTest {
                 }
             """
 
-            assertThat(moves(code)).containsExactly("`onCreate()` -> below `toString()`", "`help()` -> below `toString()`")
+            assertThat(moves(code)).containsExactly(
+                "`onCreate()` directly -> below `toString()`",
+                "`help()` directly -> below `toString()`, after `onCreate()`, which also goes there",
+            )
         }
 
         @Test
@@ -1652,6 +1655,121 @@ class ClassMemberOrderTest {
 
             assertThat(moves(code)).containsExactly("`help()` -> below `save()`")
         }
+    }
+
+    /** The texts have to hold for the whole report. `PrintedFixTest` applies them to many classes. */
+    @Nested
+    inner class PrintedFixes {
+        @Test
+        fun `offers to move the properties only when that solves the finding on its own`() {
+            val body = """
+                companion object { const val LIMIT = 1 }
+                val first = 1
+                fun load() = 1
+                fun save() = 1
+                fun find() = 1
+                val second = 2
+            """
+
+            val all = fixes(body)
+
+            assertThat(all.first()).startsWith("move the companion object ").doesNotContain("Or move")
+            val secondWay = "Or move `second` up to the other properties, which keeps the order of the initialization."
+            assertThat(all.drop(1)).hasSize(3).allMatch { it.endsWith(secondWay) }
+        }
+
+        @Test
+        fun `sends the companion object below interface overrides without a region`() {
+            val body = """
+                companion object { const val LIMIT = 1 }
+                val first = 1
+                fun load() = 1
+                override fun onOpen() = Unit
+                override fun onClose() = Unit
+            """
+
+            assertThat(fixes(body)).containsExactly("move the companion object to the end of the class, below `onClose()`.")
+        }
+
+        @Test
+        fun `says where the overrides belong that an internal function passes`() {
+            val body = """
+                override fun onOpen() = help()
+                private fun help() = Unit
+                override fun onClose() = trim()
+                private fun trim() = Unit
+                internal fun sync() = 1
+            """
+
+            assertThat(fixes(body)).containsExactly(
+                "move `sync()` above `help()`. The interface overrides below it belong above it, in the regions of their interfaces.",
+            )
+        }
+
+        @Test
+        fun `gives all that go to one place an order`() {
+            val body = """
+                // region Actions
+                override fun onOpen() = Unit
+                override fun onClose() = Unit
+                // endregion
+                private fun help() = 1
+                private fun trim() = 1
+                fun load() = 1
+                fun save() = 1
+                fun find() = 1
+                fun sync() = 1
+            """
+
+            assertThat(fixes(body).map { it.substringBefore(", or put it") }).containsExactly(
+                "move the region `Actions` directly below `sync()`.",
+                "move `help()` directly below `sync()`, after the region `Actions`, which also goes there",
+                "move `trim()` directly below `sync()`, after the region `Actions`, which also goes there",
+            )
+        }
+
+        @Test
+        fun `counts the functions in a long list`() {
+            val body = """
+                private fun help() = 1
+                class Args
+                fun load() = 1
+                fun save() = 1
+                fun find() = 1
+                fun sync() = 1
+                val state = 1
+            """
+
+            assertThat(fixes(body)).contains(
+                "move `help()` directly below `state`, after the 4 public functions, which also go there.",
+                "move `Args` directly below `state`, after the 4 public functions and `help()`, which also go there.",
+            )
+        }
+
+        @Test
+        fun `says nothing about initialization when the property below runs nothing`() {
+            fun body(late: String) = "val first = 1\nprivate fun help() = 1\n$late"
+
+            listOf("private val second get() = help()", "private lateinit var second: String").forEach { late ->
+                assertThat(messages(klass(body(late)))).singleElement().asString()
+                    .startsWith("`help()`, a private function, stands above `second`, a property, in `A`.")
+                    .doesNotContain(
+                        "initialization",
+                    ).doesNotContain("run from top to bottom").endsWith("Fix: move `help()` below `second`.")
+            }
+            listOf("private val second = help()", "private val second by lazy { help() }", "init { help() }").forEach { late ->
+                assertThat(messages(klass(body(late)))).singleElement().asString().startsWith("`help()` splits the initialization of `A`.")
+            }
+        }
+
+        private fun fixes(body: String) = messages(klass(body.trimIndent())).map { it.substringAfter("Fix: ") }
+
+        private fun klass(body: String) = """
+            interface Actions { fun onOpen() = Unit; fun onClose() = Unit }
+            class A : Actions {
+                $body
+            }
+        """
     }
 
     @Nested

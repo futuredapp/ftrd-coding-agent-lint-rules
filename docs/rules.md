@@ -63,12 +63,30 @@ private fun compact(code: String) = code.replace("-", "")
 - A region needs a name, at least one declaration and its `// endregion`. A name after `// endregion` must match.
 - Overloads with the same receiver type and name stand together, also across the boundary of a region.
   Private overloads in a public region may each stay next to their operation.
+  Overloads of another visibility each belong to the section of their visibility, so the rule compares those only when they follow each other.
 - Properties and `init` blocks run from top to bottom, so a function between them moves, not the property.
 - A class whose only interface is a use case contract needs no region. Its `execute`, or `build` in Arkitekt, is the first function.
   The contracts are in `futured` › `useCaseContracts`, see [detekt overrides](../README.md#detekt).
 - An override of a superclass function counts by its visibility. `InterfaceImplementationRegion` checks an override of an interface function outside a region of that interface.
 - Code that only iOS compiles has no type resolution. There the rule skips overrides whose origin it can't see, and checks the rest.
 - Test source sets such as `src/commonTest`, generated code, scripts and the `_template` scaffolds are not checked.
+  Only the name of the source set folder marks test code.
+  So the rule checks a module that holds only test helpers, such as fakes in the `commonMain` of a `testing` module.
+  To skip that module, add its folder to the `excludes` of the rule in `config/lint-overrides.yml`.
+  Your list replaces the team's list, so copy the team's items too, see [detekt overrides](../README.md#detekt):
+
+  ```yaml
+  futured:
+    ClassMemberOrder:
+      excludes:
+        # The team's items, from detekt-rules/src/main/resources/config/config.yml.
+        - '**/src/{test,tests,*Test,*Tests}/**'
+        - '**/src/{test,*Test}[A-Z]*/**'
+        - '**/build/generated/**'
+        - '**/_template/**'
+        # reason: the module holds only fakes for tests.
+        - '**/testing/src/commonMain/**'
+  ```
 
 #### `InterfaceImplementationRegion`
 
@@ -157,6 +175,8 @@ What the rule can't check:
   Once the inner region has moved out, it can report their place or their order.
 - `ClassMemberOrder` reports malformed markers. This rule stays silent about the functions around them.
 - Test source sets, generated code, scripts and the `_template` scaffolds are not checked.
+  A module that holds only test helpers is checked.
+  To skip it, see the note at the end of [`ClassMemberOrder`](#classmemberorder), and write the same `excludes` for this rule too.
 
 ### Konsist
 

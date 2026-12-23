@@ -7,7 +7,8 @@ import org.junit.jupiter.api.Test
 import kotlin.random.Random
 
 /**
- * Follows the printed fixes in random classes, word for word, until the rule has no finding.
+ * Follows the printed fixes in random classes, word for word: one after the other until the rule has no finding,
+ * and all of one report at once.
  * So a fix that leaves its own finding, empties a region, or changes the order of the properties fails here.
  */
 class PrintedFixTest {
@@ -45,11 +46,35 @@ class PrintedFixTest {
 
         assertThat(leftovers).isEmpty()
         assertThat(findings(classes).map { (index, found) -> "${classes[index]}\n${found.first().message}" }).isEmpty()
-        originals.zip(classes).forEach { (before, after) ->
-            val members = before.filterNot { it.startsWith("//") }
-            assertThat(after.members).containsExactlyInAnyOrderElementsOf(members)
-            assertThat(after.members.filter { it.isInitialization() }).isEqualTo(members.filter { it.isInitialization() })
+        assertKeepsMembers(originals, classes)
+    }
+
+    @Test
+    fun `all fixes of one report fit together, whatever the order somebody applies them in`() {
+        val originals = Random(SEED).let { random -> List(CLASSES) { RandomClass(random).lines() } }
+        val before = originals.map { FixedClass(it) }
+        val report = findings(before)
+        assertThat(report.values.count { it.size > 1 }).describedAs("classes with several findings").isGreaterThan(CLASSES / 4)
+        val orders = mapOf<String, (List<Found>) -> List<Found>>(
+            "in the order of the report" to { it },
+            "in the opposite order" to { it.reversed() },
+            "in a random order" to { it.shuffled(Random(SEED)) },
+        )
+
+        val leftovers = orders.flatMap { (name, order) ->
+            val classes = originals.map { FixedClass(it) }
+            report.forEach { (index, all) ->
+                runCatching { classes[index].apply(order(all)) }
+                    .onFailure {
+                        throw AssertionError(listOf(name, all.joinToString("\n") { it.message }, before[index]).joinToString("\n"), it)
+                    }
+            }
+            assertKeepsMembers(originals, classes)
+            findings(classes).filterNot { (index, left) -> isInterfaceRegionLeftBehind(classes[index], left.first()) }
+                .map { (index, left) -> "$name, after ${classes[index].lastFix}\n${classes[index]}\n${left.first().message}" }
         }
+
+        assertThat(leftovers.take(SHOWN)).describedAs("${leftovers.size} in all").isEmpty()
     }
 
     /**
@@ -57,8 +82,20 @@ class PrintedFixTest {
      * The outer region then has the place of the interface. `InterfaceImplementationRegion` asks to move the inner one out.
      */
     private fun isInterfaceRegionLeftBehind(klass: FixedClass, found: Found) =
-        " directly " in klass.lastFix.orEmpty().lines().first() && found.message.startsWith("The region ") &&
+        klass.lastFix.orEmpty().substringBefore(", in\n").contains(" directly ") && found.message.startsWith("The region ") &&
             ", the implementation of an interface, stands above " in found.message
+
+    private fun assertKeepsMembers(originals: List<List<String>>, classes: List<FixedClass>) {
+        originals.zip(classes).forEach { (before, after) ->
+            val members = before.filterNot { it.startsWith("//") }
+            assertThat(after.members).describedAs("after ${after.lastFix}\n$after").containsExactlyInAnyOrderElementsOf(members)
+            assertThat(
+                after.members.filter {
+                    it.isInitialization()
+                },
+            ).describedAs("after ${after.lastFix}\n$after").isEqualTo(members.filter { it.isInitialization() })
+        }
+    }
 
     private fun findings(classes: List<FixedClass>): Map<Int, List<Found>> {
         val code =
@@ -77,6 +114,7 @@ class PrintedFixTest {
         const val SEED = 46
         const val CLASSES = 300
         const val MAX_ROUNDS = 20
+        const val SHOWN = 6
         const val INTERFACES = "interface Actions { fun onA(); fun onB() }\ninterface Other { fun onC(); fun onD() }"
     }
 }
@@ -117,7 +155,7 @@ private class RandomClass(
         val function = "fun ${listOf("load", "find", "help$id", "save$id").random(random)}(p: P$id) = 1"
         lines += when (random.nextInt(12)) {
             0 -> "val v$id = 1"
-            1 -> if (random.nextBoolean()) "init { }" else "val v$id = 1"
+            1 -> if (random.nextBoolean()) "init { }" else "val v$id get() = 1"
             2 -> "class T$id { }"
             3 -> single.removeRandom() ?: "class T$id { }"
             4, 5 -> overrides.removeRandom()?.let { "override fun $it() = Unit" } ?: function
@@ -146,6 +184,9 @@ private class FixedClass(
 
     private val lines = code.map { Line(it) }.toMutableList()
 
+    /** What the fixes of the report have moved so far. */
+    private val moved = mutableSetOf<Line>()
+
     var hadOneFinding = false
     var lastSignature: String? = null
         private set
@@ -156,86 +197,146 @@ private class FixedClass(
 
     override fun toString() = lines.joinToString("\n") { it.text }
 
-    fun apply(found: Found) {
-        val fix = found.message.substringAfter("Fix: ").removeSuffix(".").substringBefore(". Or move ")
-            .substringBefore(", or put it below").replace(", and keep the properties and `init` blocks in their order", "")
+    fun apply(found: Found) = apply(listOf(found))
+
+    /** Applies the fixes of [all], which are from one report, in this order. */
+    fun apply(all: List<Found>) {
         // Moving the properties up joins them, but the member above them can also be out of place for another reason.
-        lastSignature = found.signature.takeUnless { LATE in fix }
-        lastFix = "$fix, in\n$this\n"
-        val emptied = DELETE.find(fix)?.let { match -> NAME.findAll(match.groupValues[1]).map { regionNamed(it.value) }.toList() }.orEmpty()
-        val whole = fix.replace(DELETE, "").removePrefix("move ")
-        // Overloads that part: one goes to the others, one to its section.
-        val leaving = generateSequence(LEAVING.find(whole)) { LEAVING.find(whole.substring(0, it.range.first)) }.toList()
-        val move = (
-            leaving.lastOrNull()?.let {
-                whole.substring(0, it.range.first)
-            } ?: whole
-            ).removeSuffix(OWN_REGION).replace(", directly ", ", ")
-        val stray = STRAY.matchEntire(move)
-        val target = TARGET.matchEntire(move)
-        when {
-            LATE in move -> moveInitialization(move)
-            stray != null -> stray.destructured.let { (what, from, side, to) ->
-                put(namedIn(what, regionNamed(from)), side, edgeOf(to, side))
+        lastSignature =
+            all.last().signature.takeUnless {
+                " up to the other properties" in fixOf(all.last()) ||
+                    " to the top of the class" in fixOf(all.last())
             }
-            target != null -> moveTo(target)
-            else -> error(found.message)
+        lastFix = all.joinToString("\n") { fixOf(it) } + ", in\n$this\n"
+        moved.clear()
+        // Every name means what it does before the fixes, so all of them are read first.
+        all.map { read(fixOf(it)) }.forEach { it() }
+    }
+
+    /** The first way to fix it, without explanations. */
+    private fun fixOf(found: Found) = found.message.substringAfter("Fix: ").removeSuffix(".").substringBefore(". Or move ")
+        .substringBefore(". The interface overrides ").substringBefore(", or put it below").replace(", or into a region of its own", "")
+        .removeSuffix(", and keep the properties and `init` blocks in their order")
+
+    private fun read(fix: String): () -> Unit {
+        val emptied = DELETE.findAll(fix).toList().flatMap { match -> namesIn(match.groupValues[1]) }.map { regionNamed(it) }
+        val steps = mutableListOf<() -> Unit>()
+        var source: Markers? = null
+        fix.replace(DELETE, "").removePrefix("move ").split(", and ").forEach { text ->
+            val step = checkNotNull(STEP.matchEntire(text)) { text }
+            val (what, from, place) = step.destructured
+            // Something that makes room only leaves the region if another fix has not taken it out yet.
+            val leaves = if (from == "that region") source else from.ifEmpty { null }?.let { regionNamed(it) }
+            val isMakingRoom = leaves != null && steps.isNotEmpty()
+            val moving = readMoving(what, place, leaves)
+            val putting = readPlace(place)
+            steps += {
+                val whatMoves = moving().filter { !isMakingRoom || it in linesOf(checkNotNull(leaves)) }
+                if (whatMoves.isNotEmpty()) {
+                    lines -= whatMoves.toSet()
+                    lines.addAll(putting(), whatMoves)
+                    moved += whatMoves
+                }
+            }
+            source = TARGET.matchEntire(place)?.groupValues?.get(2)?.let { namesIn(it).first() }?.takeIf { it.startsWith(REGION) }
+                ?.let { regionNamed(it) } ?: leaves
         }
-        leaving.asReversed().map {
-            it.destructured
-        }.forEach { (what, side, to) -> put(NAME.findAll(what).toList().map { memberNamed(it.value) }, side, edgeOf(to, side)) }
-        emptied.forEach { lines -= setOf(it.start, it.end) }
-    }
-
-    private fun moveTo(match: MatchResult) {
-        val (what, side, to, strays, straySide) = match.destructured
-        val leaving = if (strays.isEmpty()) emptyList() else namedIn(strays, regionNamed(to))
-        val leavingEdge = if (strays.isEmpty()) null else edgeOf(match.groupValues.last(), straySide)
-        put(moved(what), side, edgeOf(to, side))
-        leavingEdge?.let { put(leaving, straySide, it) }
-    }
-
-    /** The line to go [side] of, where a region counts with its markers. */
-    private fun edgeOf(name: String, side: String): Line {
-        if (!name.startsWith("the region ")) return memberNamed(name)
-        return regionNamed(name).let { if (side == "below") it.end else it.start }
-    }
-
-    /** The lines of each thing in the list [what], in the order of the list. A region can say what it goes without. */
-    private fun moved(what: String): List<Line> = ITEM.findAll(what).toList().flatMap { match ->
-        val name = match.groupValues[1]
-        val without = match.groupValues[2] + match.groupValues[3]
-        when {
-            without.isNotEmpty() -> partOf(regionNamed(name), without)
-            name.startsWith("the region ") -> linesOf(regionNamed(name))
-            else -> listOf(memberNamed(name))
+        return {
+            steps.forEach { it() }
+            emptied.filter { region -> region.start in lines && linesOf(region).all { it.text.startsWith("//") } }
+                .forEach { lines -= setOf(it.start, it.end) }
         }
     }
 
-    private fun partOf(region: Markers, without: String): List<Line> {
+    /** Reads what moves, and returns what finds its lines when it does. By then a region can hold more or less. */
+    private fun readMoving(what: String, place: String, from: Markers?): () -> List<Line> {
+        if (LATE.containsMatchIn(place)) {
+            // The late properties and `init` blocks are always the last ones, and the fix says how many.
+            val count = Regex("^the (\\d+) properties").find(what)?.groupValues?.get(1)?.toInt() ?: 1
+            return lines.filter { it.text.isInitialization() }.takeLast(count).let { late -> { late } }
+        }
+        val items = ITEM.findAll(what).toList()
+        // Every `init` block has the same name, so all members of the list are read together.
+        val members = membersNamed(items.map { it.groupValues[1] }.filterNot { it.startsWith(REGION) }, from).toMutableList()
+        val parts = items.map { match ->
+            val (name, inBrackets, open) = match.destructured
+            if (name.startsWith(REGION)) {
+                readRegion(regionNamed(name), namesIn(inBrackets + open))
+            } else {
+                members.removeAt(0).let {
+                    { listOf(it) }
+                }
+            }
+        }
+        return { parts.flatMap { it() } }
+    }
+
+    private fun readRegion(region: Markers, without: List<String>): () -> List<Line> {
+        val (nested, members) = without.partition { it.startsWith(REGION) }
+        val stayingRegions = nested.map { regionNamed(it) }
+        val staying = membersNamed(members, region)
+        return { partOf(region, stayingRegions.flatMap { linesOf(it) } + staying) }
+    }
+
+    /** The [region] with all it holds but for those [staying]. A region inside goes with what it holds. */
+    private fun partOf(region: Markers, staying: List<Line>): List<Line> {
         val inside = linesOf(region)
-        val (nested, members) = NAME.findAll(without).map { it.value }.partition { it.startsWith("the region ") }
-        val staying = nested.flatMap { linesOf(regionNamed(it)) } + namedIn(members.joinToString(), region)
-        // A region inside goes with what it holds.
-        val markers = regions().filter { it.start in inside && it != region }
+        val markers = regions().filter { it.start in inside && it.start != region.start }
             .filter { linesOf(it).drop(1).dropLast(1).all { line -> line in staying } }
         return inside - staying.toSet() - markers.flatMap { listOf(it.start, it.end) }.toSet()
     }
 
-    private fun put(what: List<Line>, side: String, next: Line) {
-        lines -= what.toSet()
-        lines.addAll(lines.indexOf(next) + if (side == "below") 1 else 0, what)
+    /** Reads a place, and returns what finds the index in the lines, between those that also go there. */
+    private fun readPlace(place: String): () -> Int {
+        if (place.startsWith("up to the other properties")) return { lines.indexOfLast { it.text.isInitialization() } + 1 }
+        if (LATE.containsMatchIn(place)) return { 0 }
+        if (place.startsWith("to the end of the class") && !TARGET.matches(place)) {
+            val (after, before) = Regex(
+                "(?:, after (.+?))??(?:(?:,| and) before (.+))?, which.*",
+            ).matchEntire(place.removePrefix("to the end of the class"))
+                ?.destructured?.let { (after, before) -> readOthers(after, "below") to readOthers(before, "above") }
+                ?: (readOthers("", "below") to readOthers("", "above"))
+            return {
+                val there = lines.takeLastWhile { it in moved }
+                after(there).maxOfOrNull { lines.indexOf(it) + 1 } ?: before(there).minOfOrNull { lines.indexOf(it) } ?: lines.size
+            }
+        }
+        val (side, target, others) = checkNotNull(TARGET.matchEntire(place)) { place }.destructured
+        val edges = namesIn(target).map { edgeOf(it, side) }
+        val between = readOthers(others, side)
+        val isEnd = place.startsWith("to the end of the class")
+        return {
+            check(edges.first() in lines) { "$place is gone" }
+            val marks = edges.filter { it in lines }.map { lines.indexOf(it) }
+            if (isEnd) {
+                lines.size
+            } else if (side == "below") {
+                val there = lines.drop(marks.max() + 1).takeWhile { it in moved }
+                (marks + between(there).map { lines.indexOf(it) }).max() + 1
+            } else {
+                val there = lines.take(marks.min()).takeLastWhile { it in moved }
+                (marks + between(there).map { lines.indexOf(it) }).min()
+            }
+        }
     }
 
-    /** The late properties and `init` blocks are always the last ones, and the fix says how many. */
-    private fun moveInitialization(fix: String) {
-        val count = Regex("^the (\\d+) properties").find(fix)?.groupValues?.get(1)?.toInt() ?: 1
-        val late = lines.filter { it.text.isInitialization() }.takeLast(count)
-        lines -= late.toSet()
-        lines.addAll(if (TO_TOP in fix) 0 else lines.indexOfLast { it.text.isInitialization() } + 1, late)
+    /** Reads the [others] that go to the same place. The result finds those of them that are there already, by name or by kind. */
+    private fun readOthers(others: String, side: String): (List<Line>) -> List<Line> {
+        val named = namesIn(others).map { edgeOf(it, side) }
+        val kinds = KIND.findAll(others).map { START_OF_KIND.getValue(it.groupValues[1]) }.toList()
+        return { there ->
+            val inRegions = regions().flatMap { linesOf(it) }.toSet()
+            named.filter { it in moved && it in lines } +
+                there.filter { line -> line !in inRegions && kinds.any { line.text.startsWith(it) } }
+        }
     }
 
-    private fun linesOf(region: Markers) = lines.subList(lines.indexOf(region.start), lines.indexOf(region.end) + 1).toList()
+    /** The line to go [side] of, where a region counts with its markers. */
+    private fun edgeOf(name: String, side: String): Line =
+        if (name.startsWith(REGION)) regionNamed(name).let { if (side == "below") it.end else it.start } else memberNamed(name)
+
+    private fun linesOf(region: Markers): List<Line> =
+        if (region.start in lines) lines.subList(lines.indexOf(region.start), lines.indexOf(region.end) + 1).toList() else emptyList()
 
     /** Every region after the ones inside it. */
     private fun regions(): List<Markers> {
@@ -246,33 +347,30 @@ private class FixedClass(
         }
     }
 
+    private fun namesIn(names: String) = NAME.findAll(names).map { it.value }.toList()
+
     private fun regionNamed(name: String): Markers {
-        val (label, first) = checkNotNull(REGION.matchEntire(name)) { name }.destructured
+        val (label, first) = checkNotNull(TWIN.matchEntire(name)) { name }.destructured
         val twins = regions().filter { it.start.text == "// region $label" }
         return if (first.isEmpty()) twins.single() else twins.first { startOf(it).let { start -> start in linesNamed(first) } }
     }
 
     private fun startOf(region: Markers) = linesOf(region).filterNot { it.text.startsWith("//") }.let { inside ->
-        inside.find { "fun " in it.text } ?: inside.find { it.text != "init { }" } ?: inside.firstOrNull()
+        inside.find { "fun " in it.text } ?: inside.find { it.text != INIT } ?: inside.firstOrNull()
     }
 
     /** Every `init` block has the same name. */
-    private fun linesNamed(name: String) = if (name ==
-        "the `init` block"
-    ) {
-        lines.filter { it.text == "init { }" }
-    } else {
-        listOf(memberNamed(name))
-    }
+    private fun linesNamed(name: String) =
+        if (name == "the `init` block") lines.filter { it.text == INIT } else listOf(memberNamed(name))
 
-    private fun namedIn(names: String, region: Markers): List<Line> {
-        val initializers = linesOf(region).filter { it.text == "init { }" }.toMutableList()
-        return NAME.findAll(names).map { if (it.value == "the `init` block") initializers.removeAt(0) else memberNamed(it.value) }.toList()
+    private fun membersNamed(names: List<String>, region: Markers?): List<Line> {
+        val initializers = (region?.let { linesOf(it) }.orEmpty() + lines).filter { it.text == INIT }.distinct().toMutableList()
+        return names.map { if (it == "the `init` block") initializers.removeAt(0) else memberNamed(it) }
     }
 
     private fun memberNamed(name: String): Line = when (name) {
-        "the final `init` block" -> lines.last { it.text == "init { }" }
-        "the `init` block" -> lines.first { it.text == "init { }" }
+        "the final `init` block" -> lines.last { it.text == INIT }
+        "the `init` block" -> lines.first { it.text == INIT }
         "the companion object" -> lines.single { it.text.startsWith("companion") }
         "the secondary constructor" -> lines.single { it.text.startsWith("constructor") }
         else -> {
@@ -283,18 +381,27 @@ private class FixedClass(
     }
 
     private companion object {
+        const val INIT = "init { }"
+        const val REGION = "the region "
         const val MEMBER = "the final `init` block|the `init` block|the companion object|the secondary constructor|`[^`]+`"
         const val REGION_NAME = "the region `[^`]+`(?: that starts with (?:$MEMBER))?"
-        const val LATE = "which keeps the order of the initialization"
-        const val OWN_REGION = ", or into a region of its own"
-        const val TO_TOP = "to the top of the class"
-        val LEAVING =
-            Regex(", and ((?:(?:$MEMBER)(?:, | and )?)+)(?: out of (?:$REGION_NAME),)? (?:directly )?(above|below) ($REGION_NAME|$MEMBER)$")
-        val REGION = Regex("the region `([^`]+)`(?: that starts with ($MEMBER))?")
-        val NAME = Regex("the region `[^`]+`(?: that starts with (?:$MEMBER))?|$MEMBER")
-        val DELETE = Regex(", and delete (.+), which (?:is|are) then empty")
-        val STRAY = Regex("(.+) out of (the region .+), (above|below) (.+)")
+        const val LIST = "(?:$REGION_NAME|$MEMBER)(?:(?:, | and )(?:$REGION_NAME|$MEMBER))*"
+        const val COUNT = "the \\d+ (?:public|internal or protected|private) functions"
+        const val OTHERS = "(?:$REGION_NAME|$MEMBER|$COUNT)(?:(?:, | and )(?:$REGION_NAME|$MEMBER|$COUNT))*"
+        val KIND = Regex("the \\d+ (public|internal or protected|private) functions")
+        val START_OF_KIND = mapOf("public" to "fun ", "internal or protected" to "internal fun ", "private" to "private fun ")
+        val LATE = Regex("^to the top of the class(?!, above)|^up to the other properties")
+        val TWIN = Regex("the region `([^`]+)`(?: that starts with ($MEMBER))?")
+        val NAME = Regex("$REGION_NAME|$MEMBER")
+        val DELETE = Regex(", and delete ($LIST)(?:, which (?:is|are) then empty| once (?:it is|they are) empty)")
         val ITEM = Regex("($REGION_NAME|$MEMBER)(?: \\(without (.+?)\\)(?=, | and |$)| without (.+)$)?")
-        val TARGET = Regex("(.+?)(?: directly)? (above|below) (.+?)(?:, and (.+) out of that region, (above|below) (.+))?")
+        val STEP = Regex(
+            "(.+?)(?: out of ($REGION_NAME|that region),?)? " +
+                "((?:to the (?:top|end) of the class, )?(?:directly )?(?:above|below) .+|(?:to the top|to the end|up to) .+)",
+        )
+        val TARGET = Regex(
+            "(?:to the (?:top|end) of the class, )?(?:directly )?(above|below) ($LIST)" +
+                "(?:, (?:after|before) ($OTHERS), which also goe?s? there)?",
+        )
     }
 }
