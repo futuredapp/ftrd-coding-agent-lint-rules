@@ -606,6 +606,23 @@ class ClassMemberOrderTest {
         }
 
         @Test
+        fun `says which region it means when one stands inside another of its name`() {
+            val code = """
+                class A {
+                    // region Work
+                    // region Work
+                    fun load() = 1
+                    class Args
+                    // endregion
+                    fun save() = 1
+                    // endregion
+                }
+            """
+
+            assertThat(messages(code)).singleElement().asString().endsWith("Fix: move `Args` below the outer region `Work`.")
+        }
+
+        @Test
         fun `says which region it means when two have one name`() {
             val code = """
                 class A {

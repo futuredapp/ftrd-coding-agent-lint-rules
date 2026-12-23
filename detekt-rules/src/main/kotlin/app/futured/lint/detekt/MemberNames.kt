@@ -56,8 +56,7 @@ internal class MemberNames(
         val inside = declarations.filter { it in region }
         // Every `init` block but the final one has the same name, so it tells few regions apart.
         val start = inside.find { it is KtNamedFunction } ?: inside.find { it !is KtClassInitializer } ?: inside.firstOrNull()
-        return (if (region.name.isEmpty()) "the region without a name" else "the region `${region.name}`") +
-            if (start != null && regions.hasTwin(region)) " that starts with ${shown(start, isLast = start == finalInitializer)}" else ""
+        return regions.shown(region, start?.let { shown(it, isLast = it == finalInitializer) })
     }
 
     fun shown(declarations: List<KtDeclaration>): String = listed(declarations.map { shown(it) })
