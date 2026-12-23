@@ -3,6 +3,7 @@ package app.futured.lint.detekt
 import app.futured.lint.detekt.layout.DirectInterface
 import app.futured.lint.detekt.layout.Region
 import app.futured.lint.detekt.layout.analyzed
+import app.futured.lint.detekt.layout.inOrder
 import org.jetbrains.kotlin.analysis.api.symbols.KaClassSymbol
 import org.jetbrains.kotlin.psi.KtClassOrObject
 import org.jetbrains.kotlin.psi.KtNamedFunction
@@ -21,20 +22,11 @@ internal class InterfaceOrder(
 ) {
     private val declarations = mutableMapOf<KtNamedFunction, Declarations>()
 
-    /** Puts [staying] and [incoming] blocks into one order, with as few moves as possible. Blocks without an order stay. */
+    /** Puts [staying] and [incoming] blocks into one order. Blocks without an order stay. */
     fun arrange(staying: List<Block>, incoming: List<Block> = emptyList()): BlockSequence {
         val blocks = staying + incoming
         val isBefore = relationOf(blocks)
-        val fixed = staying.toMutableList()
-        while (true) {
-            fun conflicts(block: Block) = fixed.indexOf(block).let { index ->
-                fixed.take(index).count { isBefore(block, it) } + fixed.drop(index + 1).count { isBefore(it, block) }
-            }
-            // Of two that are in the wrong order the later one moves.
-            val worst = fixed.filter { conflicts(it) > 0 }
-                .maxWithOrNull(compareBy({ conflicts(it) }, { block -> blocks.count { isBefore(it, block) } })) ?: break
-            fixed -= worst
-        }
+        val fixed = fixedOf(staying, blocks, isBefore)
 
         val sequence = fixed.toMutableList()
         val moving = (blocks - fixed.toSet()).toMutableList()
@@ -55,6 +47,30 @@ internal class InterfaceOrder(
             )
         }
         return BlockSequence(sequence, fixed.toSet())
+    }
+
+    /**
+     * Those of [staying] that keep their place. When each two of them have an order, that is the largest part that is in order already.
+     * Otherwise the block with the most conflicts goes first, again and again. That can be more moves than needed.
+     */
+    private fun fixedOf(staying: List<Block>, blocks: List<Block>, isBefore: (Block, Block) -> Boolean): List<Block> {
+        val ordered = staying.filter { it.key != null }
+        val isComplete = ordered.all { a -> ordered.all { b -> a == b || isBefore(a, b) || isBefore(b, a) } }
+        if (isComplete) {
+            val kept = inOrder(ordered) { block -> ordered.count { isBefore(it, block) } }.toSet()
+            return staying.filter { it.key == null || it in kept }
+        }
+
+        val fixed = staying.toMutableList()
+        while (true) {
+            fun conflicts(block: Block) = fixed.indexOf(block).let { index ->
+                fixed.take(index).count { isBefore(block, it) } + fixed.drop(index + 1).count { isBefore(it, block) }
+            }
+            // Of two that are in the wrong order the later one moves.
+            val worst = fixed.filter { conflicts(it) > 0 }
+                .maxWithOrNull(compareBy({ conflicts(it) }, { block -> blocks.count { isBefore(it, block) } })) ?: return fixed
+            fixed -= worst
+        }
     }
 
     /** Whether one block has to stand before another, directly or because of a block between them. */

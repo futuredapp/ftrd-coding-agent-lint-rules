@@ -38,7 +38,7 @@ internal class InterfaceGroups(
     /** Regions with the name of an interface, and functions of the class but no override of that interface. */
     val misnamed: Map<Region, DirectInterface>
 
-    /** The same inside regions with another name. */
+    /** The same inside regions with another name, and groups in the region of one interface with the name of another one. */
     val misnamedInside: Map<Region, DirectInterface>
 
     init {
@@ -58,7 +58,10 @@ internal class InterfaceGroups(
         // The functions of the class leave the regions of interfaces, so nothing is left to give those a name for.
         val certain = homeRegions + duplicates.keys
         misnamedInside = regions.roots.filter { it !in certain }.flatMap { inside(it, certain) }
-            .mapNotNull { region -> misnamedContract(region)?.let { region to it } }.toMap()
+            .mapNotNull { region -> misnamedContract(region)?.let { region to it } }.toMap() +
+            homes.values.flatMap { home ->
+                inside(home.region, certain).mapNotNull { group -> misnamedGroup(group, home)?.let { group to it } }
+            }
     }
 
     /** The interface that [function] implements. Null when it is no override, or a superclass or an unknown type declares it. */
@@ -139,9 +142,15 @@ internal class InterfaceGroups(
         return contentOf(region).firstNotNullOfOrNull { ownerOf(it) }?.takeIf { it in candidates }
     }
 
-    private fun misnamedContract(region: Region): DirectInterface? = contracts.interfaceNamed(region.name)
+    private fun misnamedContract(region: Region): DirectInterface? =
+        misleadingName(region)?.takeIf { contentOf(region).any { isOwn(it) } }
+
+    /** Only what the interface of [home] declares stays in the [group], so without that nothing is left to give a name to. */
+    private fun misnamedGroup(group: Region, home: Home): DirectInterface? =
+        misleadingName(group)?.takeIf { it != home.contract && contentOf(group).any { function -> ownerOf(function) == home.contract } }
+
+    private fun misleadingName(region: Region): DirectInterface? = contracts.interfaceNamed(region.name)
         ?.takeIf { contract -> homes[contract]?.region != region && !holdsOverridesOf(region, contract) }
-        ?.takeIf { contentOf(region).any { isOwn(it) } }
 
     /** The regions at any depth in [region], but not those in [without]. */
     private fun inside(region: Region, without: Set<Region>): List<Region> =

@@ -591,6 +591,26 @@ class InterfaceImplementationRegionTest {
         }
 
         @Test
+        fun `moves as few functions as possible into the order of the interface`() {
+            assertThat(
+                fixes(
+                    """
+                        interface Api { fun a(); fun b(); fun c(); fun d(); fun e() }
+                        class A : Api {
+                            // region Api
+                            override fun b() = Unit
+                            override fun d() = Unit
+                            override fun a() = Unit
+                            override fun e() = Unit
+                            override fun c() = Unit
+                            // endregion
+                        }
+                    """,
+                ),
+            ).containsExactly("move `a()` directly above `b()`", "move `c()` directly below `b()`")
+        }
+
+        @Test
         fun `checks the order of inherited functions, but never one of the parent against one of the child`() {
             fun code(vararg names: String) = """
                 interface Parent<T> { fun load(value: T); fun save() }
@@ -877,6 +897,30 @@ class InterfaceImplementationRegionTest {
         }
 
         @Test
+        fun `what initializes the class leaves a group of helpers that gets a function above it`() {
+            fun fix(member: String) = fixes(
+                """
+                    interface Actions { fun run() }
+                    class A : Actions {
+                        // region Actions
+                        // region Cache
+                        $member
+                        private fun read() = Unit
+                        // endregion
+                        // endregion
+                        override fun run() = Unit
+                    }
+                """,
+            )
+            fun expected(shown: String) = "move `run()` into the region `Actions`, directly above the region `Cache`, " +
+                "and move $shown out of the region `Cache`, to the other side of `run()`"
+
+            assertThat(fix("val cache = 0")).containsExactly(expected("`cache`"))
+            assertThat(fix("val cache by lazy { 0 }")).containsExactly(expected("`cache`"))
+            assertThat(fix("init { println() }")).containsExactly(expected("the final `init` block"))
+        }
+
+        @Test
         fun `goes below the last function when a type ends the region`() {
             assertFixes(
                 "abstract class A : Screen.Actions",
@@ -1094,6 +1138,58 @@ class InterfaceImplementationRegionTest {
                 """,
                 "move `onSearch()` to the end of the outer region `Screen.Actions`",
             )
+        }
+
+        @Test
+        fun `a group in the region of an interface can't have the name of another interface`() {
+            fun fixesFor(outer: String, inner: String) = fixes(
+                """
+                    interface One { fun a() }
+                    interface Two { fun b() }
+                    class A : One, Two {
+                        // region $outer
+                        // region $inner
+                        override fun a() = Unit
+                        // endregion
+                        // endregion
+
+                        // region Two
+                        override fun b() = Unit
+                        // endregion
+                    }
+                """,
+            )
+
+            assertThat(fixesFor(outer = "One", inner = "Two")).containsExactly("name the region after what its functions do")
+            assertThat(fixesFor(outer = "Feature", inner = "Two"))
+                .containsExactly("write `// region One`", "name the region after what its functions do")
+            assertThat(fixesFor(outer = "One", inner = "Search")).isEmpty()
+            assertThat(fixesFor(outer = "One", inner = "Two functions")).isEmpty()
+        }
+
+        @Test
+        fun `a group inside a group only loses its markers, whatever its name is`() {
+            assertThat(
+                fixes(
+                    """
+                        interface One { fun a() }
+                        interface Two { fun b() }
+                        class A : One, Two {
+                            // region One
+                            // region Search
+                            // region Two
+                            override fun a() = Unit
+                            // endregion
+                            // endregion
+                            // endregion
+
+                            // region Two
+                            override fun b() = Unit
+                            // endregion
+                        }
+                    """,
+                ),
+            ).hasSize(1).allMatch { it.startsWith("delete the markers of the ") }
         }
 
         @Test

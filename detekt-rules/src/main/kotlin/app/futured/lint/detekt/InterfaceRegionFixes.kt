@@ -115,9 +115,10 @@ internal class InterfaceRegionFixes(
         val hasOnlyHelpers = content.fixed.all { it.key == null }
         return when {
             hasOnlyHelpers && helper != null -> {
-                val group = content.fixed.find { helper in it.functions }?.region
-                "into ${names.shown(region)}, directly above ${group?.let { names.shown(it) } ?: names.shown(helper)}" +
-                    names.before(shownKeys(following))
+                val group = content.fixed.find { helper in it.functions }
+                "into ${names.shown(region)}, directly above ${group?.region?.let { names.shown(it) } ?: names.shown(helper)}" +
+                    names.before(shownKeys(following)) +
+                    group?.let { leaving(it, shownKeys(content.upTo(run))) { member -> member.isInitialization() } }.orEmpty()
             }
 
             hasOnlyHelpers -> "into ${names.shown(region)}${names.before(shownKeys(following))}"
@@ -144,6 +145,9 @@ internal class InterfaceRegionFixes(
             names.before(shownKeys(laterIn(content, run))) +
             leaving(next, shownKeys(listOf(run.first()) + before)) { it.isInitialization() }
     }
+
+    /** The overrides down to the last one of [run]. */
+    private fun BlockSequence.upTo(run: List<Block>) = sequence.take(sequence.indexOf(run.last()) + 1).filter { it.key != null }
 
     /** What has to leave the group [anchor], so that it does not stand between the group and the [moved] functions. */
     private fun leaving(anchor: Block, moved: List<String>, isInTheWay: (KtDeclaration) -> Boolean): String {

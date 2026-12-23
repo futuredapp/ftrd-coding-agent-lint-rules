@@ -31,7 +31,9 @@ internal class InterfaceRegionProblems(
         val drafts = plan.missing.map { missing(it) } +
             homes.flatMap { misplaced(it) } +
             homes.filterNot { it.isNamed }.map { wrongLabel(it) } +
-            (groups.misnamed + groups.misnamedInside).map { (region, contract) -> misnamed(region, contract) } +
+            groups.misnamed.map { (region, contract) -> misnamed(region, contract) } +
+            // A group inside a group loses its markers, and its name with them.
+            groups.misnamedInside.filterKeys { it !in plan.deep }.map { (region, contract) -> misnamed(region, contract) } +
             groups.nested.filterKeys { it !in groups.duplicates }.map { (region, root) -> nested(region, root) } +
             groups.repeated.map { repeated(it) } +
             groups.duplicates.map { (region, home) -> duplicate(region, home) } +
