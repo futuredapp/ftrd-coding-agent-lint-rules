@@ -48,6 +48,43 @@ class FileDeclarationOrderRunTest {
         assertThat(run()).hasSize(5)
     }
 
+    @ParameterizedTest
+    @EnumSource(AnalysisMode::class)
+    fun `production code in the platform source set makes a common declaration no preview helper`(mode: AnalysisMode) {
+        file("src/commonMain/kotlin/Preview.kt", "package androidx.compose.ui.tooling.preview\nannotation class Preview")
+        val code = """
+            import androidx.compose.ui.tooling.preview.Preview
+            fun load() = help()
+            private fun help() = 1
+            internal fun sample() = 1
+            @Preview fun APreview() = sample()
+        """
+        file("src/commonMain/kotlin/Text.kt", code)
+        file("src/androidMain/kotlin/Other.android.kt", "fun other() = 1")
+        assertThat(run(mode)).isEmpty()
+
+        file("src/androidMain/kotlin/Other.android.kt", "fun other() = sample()")
+        assertThat(run(mode)).singleElement().matches { "move `help()` below `sample()`" in it.message }
+    }
+
+    @Test
+    fun `an expect declaration has the users of its actual one`() {
+        file("src/commonMain/kotlin/Preview.kt", "package androidx.compose.ui.tooling.preview\nannotation class Preview")
+        val code = """
+            import androidx.compose.ui.tooling.preview.Preview
+            fun load() = help()
+            private fun help() = 1
+            internal expect fun sample(): Int
+            @Preview fun APreview() = sample()
+        """
+        file("src/commonMain/kotlin/Text.kt", code)
+        file("src/androidMain/kotlin/Text.android.kt", "internal actual fun sample(): Int = 1")
+        assertThat(run()).isEmpty()
+
+        file("src/androidMain/kotlin/Screen.kt", "fun other() = sample()")
+        assertThat(run()).hasSize(1)
+    }
+
     @Test
     fun `reads the use case contracts from the futured rule set`() {
         file("src/main/kotlin/Command.kt", "package other\ninterface Command<T> { fun execute(args: T) }")

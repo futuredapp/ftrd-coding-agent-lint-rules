@@ -61,7 +61,8 @@ import org.jetbrains.kotlin.psi.psiUtil.startOffsetSkippingComments
  * has to leave it. The rule also reports malformed markers at file scope,
  * and overloads that do not stand together. Members of a class belong to [ClassMemberOrder].
  *
- * A preview helper is an internal or private declaration that only the previews of the file use, or other helpers, see [PreviewHelpers].
+ * A preview helper is an internal or private declaration that only previews use, or other helpers, in any file of the compilation,
+ * see [PreviewHelpers]. One production user makes it production code.
  * It may stand in its own section or anywhere among the previews, and it never makes another declaration wrong.
  *
  * All fixes of one report lead to one layout, see [FileTarget]. So they fit together in any order.
@@ -81,8 +82,10 @@ import org.jetbrains.kotlin.psi.psiUtil.startOffsetSkippingComments
  *   An internal type does not compete with a public one that has the name of the file.
  * - The name of a file with a visible composable, such as `SuggestionLift.kt` with `class SuggestionLiftState` and composables
  *   that all take it. A screen with its state class looks the same.
- * - An internal declaration that only previews use in its own file, and production code in another file. It counts as a preview helper.
- * - A declaration that may be a preview helper, when the reference to it does not resolve.
+ * - A production user of a preview helper that detekt does not read: code that only another platform compiles, such as `iosMain`
+ *   for a common declaration, generated code, and the other files when detekt runs on a part of the module.
+ * - A declaration that may be a preview helper, when a reference to it does not resolve, or a supertype or an annotation of its user,
+ *   which may be a preview then.
  * - The order inside one section, such as arguments before results, and preview providers against previews.
  * - The place of the main composable inside its own region, because the region is the unit.
  * - A template that the file is named after, when no regular type owns it.
@@ -127,7 +130,7 @@ private class FileLayout(
     useCases: UseCaseContracts,
 ) {
     private val name = "`${file.name}`"
-    private val baseName = file.name.substringBefore('.')
+    private val baseName = file.baseName
     private val declarations = file.declarations
     private val regions = parseRegions(file)
     private val roles: Map<KtDeclaration, DeclarationRole>
@@ -137,13 +140,16 @@ private class FileLayout(
         val written = declarations.associateWith { DeclarationRole.of(it) }
         fun ownerWith(roles: Map<KtDeclaration, DeclarationRole>) = FileOwnerFinder(file, baseName, roles, useCases).find()
 
-        val helpers = PreviewHelpers(file, written, main = emptySet(), baseName)
-        val found = ownerWith(written + helpers.certain.associateWith { DeclarationRole.PREVIEW_HELPER })
+        val helpers = PreviewHelpers.of(file, useCases)
+        val certain = declarations.filter { it in helpers.certain }
+        val possible = declarations.filter { it in helpers.possible }
+        val found = ownerWith(written + certain.associateWith { DeclarationRole.PREVIEW_HELPER })
         // The only composable of a file is what the file is about, also when nothing but its previews uses it.
-        owner = if (found.main.isNotEmpty()) found else ownerWith(written).takeIf { it.main.firstOrNull() is KtNamedFunction } ?: found
-        val others = if (owner.main.isEmpty()) helpers else PreviewHelpers(file, written, owner.main, baseName)
-        roles = written + others.certain.associateWith { DeclarationRole.PREVIEW_HELPER } +
-            others.possible.associateWith { DeclarationRole.UNKNOWN }
+        val plain = if (found.main.isEmpty()) ownerWith(written).takeIf { it.main.firstOrNull() is KtNamedFunction } else null
+        // One that may be a helper proves no main declaration.
+        owner = plain ?: if (found.main.any { it in possible }) FileOwner() else found
+        roles = written + (certain - owner.main).associateWith { DeclarationRole.PREVIEW_HELPER } +
+            possible.associateWith { DeclarationRole.UNKNOWN }
     }
 
     /** Then error templates have no place of their own among the types either. */

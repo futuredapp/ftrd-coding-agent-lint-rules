@@ -109,9 +109,11 @@ What is the main declaration:
 - Named regions work as in [`ClassMemberOrder`](#classmemberorder): one may keep private helpers next to their operations, and counts as one block.
   It moves no preview ahead of production code, and no supporting type ahead of its owner.
   A production function between the previews of a region has to leave it.
-- A preview helper is an internal or private declaration that only previews of the file use, or other preview helpers, such as `internal object CardPreviewData`.
+- A preview helper is an internal or private declaration that only previews use, or other preview helpers, such as `internal object CardPreviewData`.
+  For an internal one the rule looks at all files of the compilation, and one production user makes it production code.
   It may stand in its own section or anywhere among the previews.
-  Known gap: production code in another file may use an internal one, and the rule can't see that.
+  Known gap: the rule can't see a user that detekt does not read.
+  That is code that only another platform compiles, such as `iosMain` for a common declaration, and generated code.
 - Overloads with the same receiver type and name stand together.
 - Top-level properties and type aliases may stand anywhere, because moving a property can change the initialization.
 - When a type and a composable are both visible and neither has the name of the file, the rule does not say which one comes first.
