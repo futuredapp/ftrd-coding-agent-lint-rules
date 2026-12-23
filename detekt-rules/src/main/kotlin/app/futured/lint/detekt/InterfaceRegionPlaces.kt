@@ -8,6 +8,7 @@ import app.futured.lint.detekt.layout.Region
 import app.futured.lint.detekt.layout.callableName
 import app.futured.lint.detekt.layout.inOrder
 import app.futured.lint.detekt.layout.label
+import app.futured.lint.detekt.layout.overloadKey
 import org.jetbrains.kotlin.psi.KtClassBody
 import org.jetbrains.kotlin.psi.KtClassInitializer
 import org.jetbrains.kotlin.psi.KtDeclaration
@@ -43,8 +44,17 @@ internal class InterfaceRegionNames(
     }
 
     fun shown(region: Region): String {
-        val start = groups.functions.find { it in region } ?: body.declarations.find { it in region }
-        return "the region `${region.name}`" +
+        val start = startOf(region)
+        val around = start?.let { groups.regions.pathTo(it) }.orEmpty().takeWhile { it != region }
+            .count { it.name == region.name && startOf(it) == start }
+        val depth = if (around == 0) {
+            ""
+        } else if (around == 1) {
+            "inner "
+        } else {
+            "innermost "
+        }
+        return "the ${depth}region `${region.name}`" +
             if (start != null && groups.regions.hasTwin(region)) " that starts with ${shown(start)}" else ""
     }
 
@@ -52,6 +62,17 @@ internal class InterfaceRegionNames(
 
     fun listed(names: List<String>): String =
         if (names.size < 2) names.joinToString() else names.dropLast(1).joinToString() + " and " + names.last()
+
+    /** Names the [others] that go to the same place and belong above this one there. */
+    fun after(others: List<String>): String = between("after", others)
+
+    /** Names the [others] that go to the same place and belong below this one there. */
+    fun before(others: List<String>): String = between("before", others)
+
+    private fun between(word: String, others: List<String>): String =
+        if (others.isEmpty()) "" else ", $word ${listed(others)}, which also ${if (others.size == 1) "goes" else "go"} there"
+
+    private fun startOf(region: Region) = groups.functions.find { it in region } ?: body.declarations.find { it in region }
 }
 
 /** Where something goes. [leaving] has to make room for it, and leaves the region next to it. */
@@ -63,147 +84,227 @@ internal class Place(
 }
 
 /**
- * Finds the place of a region or function in a class, so that [ClassMemberOrder] has no finding about it.
- * It measures against the members that are in their place already, so one that is out of place attracts no other.
+ * Finds the place of each region and function that moves in a class, so that [ClassMemberOrder] has no finding about it.
+ *
+ * It measures against the members that stay. What goes to the same place gets one order, and each text names the others that
+ * belong between it and the member that stays. So the result is the same in whatever order somebody follows the texts.
  */
 internal class InterfaceRegionPlaces(
     private val body: KtClassBody,
     private val groups: InterfaceGroups,
+    private val plan: InterfacePlan,
     private val names: InterfaceRegionNames,
 ) {
-    private val order = FunctionOrder(groups.functions, groups.regions) { function ->
+    private val functionOrder = FunctionOrder(groups.functions, groups.regions) { function ->
         groups.ownBandOf(function).takeIf { it == FunctionBand.PRIVATE || groups.nested.keys.none { region -> function in region } }
     }
-
-    /** The functions that belong to no interface, by their place. */
-    private val ownBlocks: List<FunctionBlock>
+    private val rootHomes = groups.homes.values.filter { !it.isNested }
+        // To the other rule, private helpers alone are private functions, whatever their region is called.
+        .filter { it.holdsOverrides || plan.incomingTo(it.contract).isNotEmpty() || it in plan.movingGroups.values }
+        .sortedBy { offsetOf(it.region) }
 
     /** The regions of the interfaces directly in the class body that break the order of the header, as few as possible. */
     val outOfOrder: List<Home>
 
-    /** For the place of a region among the others. */
-    private val inHeaderOrder: List<Item>
+    /** The functions that belong to no interface, by their place. */
+    private val ownBlocks: List<FunctionBlock>
 
-    /** For the place of everything else, which goes above or below all regions of the interfaces, whatever their order is. */
-    private val inAnyOrder: List<Item>
+    /** The regions that can get another place. */
+    private val movable = rootHomes.map { it.region }.toSet() + groups.misnamed.keys
+
+    /** The members that stay where they are, in their order. */
+    private val staying: List<Item>
+    private val movers: List<Mover>
 
     init {
-        val rootHomes = groups.homes.values.filter { !it.isNested }.sortedBy { offsetOf(it.region) }
-            // To the other rule, private helpers alone are private functions, whatever their region is called.
-            .filter { it.holdsOverrides }
-        val (certain, tentative) = rootHomes.partition { it.isNamed }
+        val certain = rootHomes.filter { it.isNamed && it.holdsOverrides }
         val sorted = inOrder(certain) { rankOf(it.contract) }
         outOfOrder = certain - sorted.toSet()
 
         val interfaceRegions = rootHomes.map { it.region }.toSet() + groups.duplicates.keys + groups.strays.keys + groups.misnamed.keys
-        val lookalikes = groups.regions.roots.filter { it !in interfaceRegions && groups.looksLikeInterface(it) }
-        ownBlocks = order.blocks.filter { it.region !in interfaceRegions + lookalikes }
+        ownBlocks = functionOrder.blocks.filter { it.region !in interfaceRegions }
         val blocks = ownBlocks.map { Item(rankOf(it.band), it.main.offset, it.first, it.functions.last(), it.region) }
         val withoutFunctions = body.declarations.mapNotNull { declaration ->
             rankOf(declaration)?.let { Item(it, declaration.offset, declaration) }
         }
+        val homes = sorted.map { itemOf(it.region, rankOf(it.contract)) }
+        val placed = inPlaceOf(blocks + withoutFunctions + homes)
+        // A region of an interface goes next to the others, also where those have to move together.
+        val certainlyInPlace = (placed + homes.filter { it !in placed }).sortedBy { it.offset }
 
-        fun arrange(homes: List<Home>, rank: (Home) -> Int): List<Item> {
-            val placed = inPlaceOf(blocks + withoutFunctions + homes.map { itemOf(it, rank(it)) }).toMutableList()
-            // A region with a wrong name counts only where it already fits, because it may still have to move.
-            tentative.forEach { home -> itemOf(home, rank(home)).takeIf { fits(it.rank, it.offset, placed) }?.let { placed += it } }
-            // A region of an interface goes next to the others, also where those have to move together.
-            return (
-                placed + homes.map {
-                    itemOf(it, rank(it))
-                }.filter { home -> placed.none { it.region == home.region } }
-                ).sortedBy { it.offset }
+        // These could stay: regions with a wrong name or without an override yet, and overrides that only need markers.
+        val tentative = (rootHomes - certain.toSet()).map { itemOf(it.region, rankOf(it.contract)) } +
+            groups.misnamed.keys.mapNotNull { region -> bandIn(region)?.let { itemOf(region, rankOf(it)) } }
+        var runs = plan.missing.mapNotNull { runOf(it) }
+        while (true) {
+            val items = arrange(certainlyInPlace, tentative + runs)
+            val moving = moversAround(items)
+            // Nothing can go next to markers that are not there yet. Then those functions move too.
+            val anchors = moving.filter { it.rank.isOfInterface() }.mapNotNull { it.anchor.item }.filter { it.run != null }
+            if (anchors.isEmpty()) {
+                staying = items
+                movers = moving
+                break
+            }
+            runs = runs - anchors.toSet()
         }
-        inHeaderOrder = arrange(sorted) { rankOf(it.contract) }
-        val others = lookalikes.map { region ->
-            val inside = groups.functions.filter { it in region }
-            Item(INTERFACES, inside.first().offset, inside.first(), inside.last(), region)
-        }
-        inAnyOrder = inPlaceOf(arrange(certain) { INTERFACES } + others).sortedBy { it.offset }
     }
 
-    fun rankOf(contract: DirectInterface): Int = INTERFACES + groups.contracts.interfaces.indexOf(contract)
+    /** Whether new markers can go around the overrides of [contract] where they stand. */
+    fun canWrap(contract: DirectInterface): Boolean = staying.any { it.run == contract }
 
-    fun rankOf(band: FunctionBand): Int = when (band) {
+    /** Whether [region] can stay where it is, with the name and the content it gets. */
+    fun staysInPlace(region: Region): Boolean = staying.any { it.region == region }
+
+    /** Where the new region of an interface goes. */
+    fun placeOf(contract: DirectInterface): Place = placeOf(contract as Any, "the new region")
+
+    /** Where [region] goes. [shown] is how the message calls it. */
+    fun placeOf(region: Region, shown: String): Place = placeOf(region as Any, shown)
+
+    /** Where a function of the class goes when it leaves the region of an interface. Next to its overloads, when it has some. */
+    fun placeOf(function: KtNamedFunction): Place = placeOf(function as Any, names.shown(function))
+
+    private fun placeOf(what: Any, shown: String): Place {
+        val mover = movers.first { it.what == what }
+        val anchor = mover.anchor
+        val others = movers.filter { it.anchor.target == anchor.target && it.anchor.side == anchor.side }.sortedWith(MOVER_ORDER)
+        val (above, below) = others.take(others.indexOf(mover)) to others.drop(others.indexOf(mover) + 1)
+        val next = anchor.side.text + when (val target = anchor.target) {
+            is Region -> " ${names.shown(target)}"
+            is KtDeclaration -> " ${names.shown(target)}"
+            else -> ""
+        }
+        val between = if (anchor.side.isAbove) {
+            names.before(below.map { it.shown })
+        } else {
+            names.after(above.map { it.shown })
+        }
+        val region = anchor.target as? Region ?: return Place(next + between)
+        val leaving = staying
+            .filter { it.region == null && it.first in region && if (anchor.side.isAbove) it.rank <= mover.rank else it.rank > mover.rank }
+            .map { it.first }
+        return if (leaving.isEmpty()) {
+            Place(next + between)
+        } else {
+            val moved = listOf(shown) + (if (anchor.side.isAbove) above else below).map { it.shown }
+            val side = "to the other side of ${names.listed(moved)}"
+            Place("$next$between, and move ${names.shown(leaving)} out of ${names.shown(region)}, $side", leaving)
+        }
+    }
+
+    /** [certain] and those of [tentative] that fit between them, as many as possible. */
+    private fun arrange(certain: List<Item>, tentative: List<Item>): List<Item> {
+        val fitting = tentative.filter { item ->
+            certain.none { other ->
+                !item.holds(other) && if (other.offset <
+                    item.offset
+                ) {
+                    other.rank > item.rank
+                } else {
+                    other.rank < item.rank
+                }
+            }
+        }
+        val chosen = inOrder(fitting.sortedBy { it.offset }) { it.rank }
+        return (certain.filter { item -> chosen.none { it.holds(item) } } + chosen).sortedBy { it.offset }
+    }
+
+    private fun moversAround(items: List<Item>): List<Mover> {
+        fun mover(what: Any, rank: Int, shown: String, region: Region? = null) =
+            Mover(what, rank, shown, anchorFor(rank, items, region))
+
+        val newRegions = plan.missing.filter { contract -> items.none { it.run == contract } }
+            .map { mover(it, rankOf(it), "the new region `${groups.nameOf(it)}`") }
+        val homes = groups.homes.values.filter { home -> (home.isNested || home in rootHomes) && items.none { it.region == home.region } }
+            .map { mover(it.region, rankOf(it.contract), names.shown(it.region), it.region) }
+        val misnamed = groups.misnamed.keys.filter { region -> items.none { it.region == region } }
+            .mapNotNull { region -> bandIn(region)?.let { mover(region, rankOf(it), names.shown(region), region) } }
+        val blocks = ownBlocks.filter { block -> items.any { it.first == block.first } }
+        val clusters = plan.foreign.map { it.overloadKey }
+        val functions = plan.foreign.map { function ->
+            val rank = rankOf(checkNotNull(groups.contracts.bandOf(function)))
+            val cluster = clusters.indexOf(function.overloadKey) * plan.foreign.size + plan.foreign.indexOf(function)
+            val overload = functionOrder.placeOutside(blocks, function)
+            val anchor = overload?.let { Anchor(it.overload, if (it.goesBelow) Side.BELOW else Side.ABOVE) }
+                ?: anchorFor(rank, items, moving = null)
+            // Overloads of the neighbor come before anything else that goes there.
+            val region = anchor.target as? Region
+            val isNextToOverload = overload != null ||
+                (
+                    region != null && anchor.item?.rank == rank &&
+                        groups.functions.any { it in region && it !in plan.foreign && it.overloadKey == function.overloadKey }
+                    )
+            val closeness = if (!isNextToOverload) {
+                0
+            } else if (anchor.side.isAbove) {
+                1
+            } else {
+                -1
+            }
+            Mover(function, rank, names.shown(function), anchor, cluster, closeness)
+        }
+        return newRegions + homes + misnamed + functions
+    }
+
+    /** What something with this [rank] goes next to: the last member before it, or else the first one after it. */
+    private fun anchorFor(rank: Int, items: List<Item>, moving: Region?): Anchor {
+        val neighbors = if (rank.isOfInterface()) items.filter { it.rank.isOfInterface() }.ifEmpty { items } else items
+        val before = neighbors.lastOrNull { it.rank <= rank }
+        val after = neighbors.firstOrNull { it.rank > rank }
+        // Regions of interfaces that still move, and functions without their markers, are no place to go next to for the others.
+        val isUnsafe = !rank.isOfInterface() && (outOfOrder.isNotEmpty() || before?.run != null || after?.run != null)
+        val isUnsafeBelow = isUnsafe && rank >= INTERNAL_OR_PROTECTED && (before?.rank ?: PUBLIC) < INTERNAL_OR_PROTECTED
+        return when {
+            before == null -> anchorAbove(after.takeIf { !isUnsafe || rank >= INTERFACES }, items, moving, rank) ?: top()
+
+            isUnsafeBelow || isLeftBehind(before, items) -> anchorAbove(after, items, moving, rank) ?: Anchor(null, Side.END)
+
+            else -> anchorAt(before, items, moving, isAbove = false, rank)
+        }
+    }
+
+    private fun top() = Anchor(null, if (body.declarations.any { it is KtEnumEntry }) Side.ENTRIES else Side.TOP)
+
+    private fun anchorAbove(item: Item?, items: List<Item>, moving: Region?, rank: Int): Anchor? =
+        item?.let { anchorAt(it, items, moving, isAbove = true, rank) }
+
+    /** Whether the region around [item] moves without it. Then a place next to that region is soon no place next to [item]. */
+    private fun isLeftBehind(item: Item, items: List<Item>): Boolean {
+        val region = groups.regions.pathTo(item.first).firstOrNull()
+        return item.region == null && region in movable && items.none { it.region == region }
+    }
+
+    private fun anchorAt(item: Item, items: List<Item>, moving: Region?, isAbove: Boolean, rank: Int): Anchor {
+        val region = item.region ?: groups.regions.pathTo(item.first).firstOrNull().takeIf { it != moving && item.run == null }
+            ?: return Anchor(if (isAbove) item.first else item.last, if (isAbove) Side.ABOVE else Side.BELOW, item)
+        // The functions of a region stay together, so when they come later than what moves, the whole region does.
+        val isInLaterRegion = items.any { it.region == region && it.rank > rank }
+        return Anchor(region, if (isAbove || isInLaterRegion) Side.ABOVE else Side.BELOW, item)
+    }
+
+    /** The overrides of a [contract] without a region, when they stand together and in order, with nothing but private helpers between. */
+    private fun runOf(contract: DirectInterface): Item? {
+        val overrides = groups.contracts.overridesOf(contract)
+        val (first, last) = overrides.first() to overrides.last()
+        val run = body.declarations.dropWhile { it != first }.let { it.take(it.indexOf(last) + 1) }.filterIsInstance<KtNamedFunction>()
+        val isTogether = run.zipWithNext().all { (a, b) -> groups.regions.areAdjacent(a, b) } &&
+            run.all { groups.regions.pathTo(it).isEmpty() && (it in overrides || it.isPrivate()) }
+        val blocks = overrides.map { Block(it, listOf(it)) }
+        return Item(rankOf(contract), first.offset, first, last, run = contract)
+            .takeIf { isTogether && plan.order.arrange(blocks).fixed.size == blocks.size }
+    }
+
+    private fun bandIn(region: Region): FunctionBand? =
+        groups.contentOf(region).filter { groups.isOwn(it) }.mapNotNull { groups.contracts.bandOf(it) }.minOrNull()
+
+    private fun rankOf(contract: DirectInterface): Int = INTERFACES + groups.contracts.interfaces.indexOf(contract)
+
+    private fun rankOf(band: FunctionBand): Int = when (band) {
         FunctionBand.PUBLIC -> PUBLIC
         FunctionBand.INTERNAL_OR_PROTECTED -> INTERNAL_OR_PROTECTED
         FunctionBand.PRIVATE -> PRIVATE
     }
-
-    /** Whether a region with this [rank] can stay where it is. */
-    fun fits(region: Region, rank: Int): Boolean =
-        fits(rank, offsetOf(region), inPlaceFor(rank).filter { it.region != region })
-
-    /** Whether new markers around [run], functions outside every region, stand in the right place. */
-    fun fits(run: List<KtNamedFunction>, rank: Int): Boolean =
-        fits(rank, run.first().offset, inPlaceFor(rank).filter { it.first !in run })
-
-    /** Where something with this [rank] goes. [moved] is how the message calls it, [moving] the region that moves, if it is one. */
-    fun placeOf(rank: Int, moved: String, moving: Region? = null): Place {
-        val items = inPlaceFor(rank).filter { moving == null || it.region != moving }
-        val anchor = anchorFor(rank, items, moving) ?: return Place(top())
-        val side = if (anchor.isAbove) "above" else "below"
-        val region = anchor.region
-            ?: return Place("directly $side ${names.shown(if (anchor.isAbove) anchor.item.first else anchor.item.last)}")
-        val next = "directly $side ${names.shown(region)}"
-        val leaving = items
-            .filter { it.region == null && it.first in region && if (anchor.isAbove) it.rank <= rank else it.rank > rank }
-            .map { it.first }
-        return if (leaving.isEmpty()) {
-            Place(next)
-        } else {
-            Place("$next, and move ${names.shown(leaving)} out of ${names.shown(region)}, to the other side of $moved", leaving)
-        }
-    }
-
-    /** Where a function of the class goes when it leaves the region of an interface. Next to its overloads, when it has some. */
-    fun placeOf(function: KtNamedFunction, band: FunctionBand): Place {
-        val blocks = ownBlocks.filter { block -> inAnyOrder.any { it.first == block.first } }
-        val overload = order.placeOutside(blocks, function)
-        return if (overload != null) {
-            Place("directly ${if (overload.goesBelow) "below" else "above"} ${names.shown(overload.overload)}")
-        } else {
-            placeOf(rankOf(band), names.shown(function))
-        }
-    }
-
-    /** What something with this [rank] goes next to: the last item before it, or else the first one after it. */
-    private fun anchorFor(rank: Int, items: List<Item>, moving: Region?): Anchor? {
-        fun regionAround(item: Item) = item.region ?: groups.regions.pathTo(item.first).firstOrNull().takeIf { it != moving }
-        val neighbors = if (rank.isOfInterface()) items.filter { it.rank.isOfInterface() }.ifEmpty { items } else items
-        val before = neighbors.lastOrNull { it.rank <= rank }
-            ?: return neighbors.firstOrNull()?.let { Anchor(it, regionAround(it), isAbove = true) }
-        val region = regionAround(before)
-        // The functions of a region stay together, so when they come later than what moves, the whole region does.
-        val isInLaterRegion = region != null && items.any { it.region == region && it.rank > rank }
-        return Anchor(before, region, isAbove = isInLaterRegion)
-    }
-
-    private fun inPlaceFor(rank: Int): List<Item> = if (rank.isOfInterface()) inHeaderOrder else inAnyOrder
-
-    private fun Int?.isOfInterface() = this != null && this in INTERFACES until INTERNAL_OR_PROTECTED
-
-    private fun top(): String {
-        val lastEntry = body.declarations.lastOrNull { it is KtEnumEntry }
-        return if (lastEntry == null) "to the top of the class" else "directly below the enum entries"
-    }
-
-    /** Properties and `init` blocks never move, so a function above the last one is out of place. */
-    private fun inPlaceOf(items: List<Item>): List<Item> {
-        val (initialization, rest) = items.sortedBy { it.offset }.partition { it.rank == INITIALIZATION }
-        val last = initialization.lastOrNull()
-        return initialization + inOrder(rest.filter { last == null || it.offset > last.offset }) { it.rank }
-    }
-
-    private fun fits(rank: Int, offset: Int, items: List<Item>): Boolean =
-        items.none { if (it.offset < offset) it.rank > rank else it.rank < rank }
-
-    private fun itemOf(home: Home, rank: Int): Item {
-        val content = groups.contentOf(home.region)
-        return Item(rank, offsetOf(home.region), content.first(), content.last(), home.region)
-    }
-
-    private fun offsetOf(region: Region): Int = groups.functions.first { it in region }.offset
 
     private fun rankOf(declaration: KtDeclaration): Int? = when (declaration) {
         is KtProperty, is KtClassInitializer -> INITIALIZATION
@@ -213,20 +314,65 @@ internal class InterfaceRegionPlaces(
         else -> NESTED_TYPES
     }
 
-    /** A member with its place in the order of [ClassMemberOrder]. [region] is set when it is all functions of that region. */
+    private fun Int.isOfInterface() = this in INTERFACES until INTERNAL_OR_PROTECTED
+
+    /** Properties and `init` blocks never move, so a function above the last one is out of place. */
+    private fun inPlaceOf(items: List<Item>): List<Item> {
+        val (initialization, rest) = items.sortedBy { it.offset }.partition { it.rank == INITIALIZATION }
+        val last = initialization.lastOrNull()
+        return initialization + inOrder(rest.filter { last == null || it.offset > last.offset }) { it.rank }
+    }
+
+    private fun itemOf(region: Region, rank: Int): Item {
+        val content = groups.contentOf(region)
+        return Item(rank, offsetOf(region), content.first(), content.last(), region)
+    }
+
+    private fun offsetOf(region: Region): Int = groups.functions.first { it in region }.offset
+
+    /**
+     * A member with its place in the order of [ClassMemberOrder]. [region] is set when it is all functions of that region,
+     * [run] when it is the overrides of that interface, without markers.
+     */
     private class Item(
         val rank: Int,
         val offset: Int,
         val first: KtDeclaration,
         val last: KtDeclaration = first,
         val region: Region? = null,
+        val run: DirectInterface? = null,
+    ) {
+        /** Whether [other] is a private helper between the overrides of this [run]. */
+        fun holds(other: Item) = run != null && other.offset in offset..last.offset
+    }
+
+    private enum class Side(
+        val text: String,
+        val isAbove: Boolean = false,
+    ) {
+        BELOW("directly below"),
+        ABOVE("directly above", isAbove = true),
+        TOP("to the top of the class"),
+        ENTRIES("directly below the enum entries"),
+        END("to the end of the class", isAbove = true),
+    }
+
+    /** The region or member to go next to. Null for the top and the end. */
+    private class Anchor(
+        val target: Any?,
+        val side: Side,
+        val item: Item? = null,
     )
 
-    /** The [item] to go next to, or the whole [region] around it. */
-    private class Anchor(
-        val item: Item,
-        val region: Region?,
-        val isAbove: Boolean,
+    /** A region, a function or, for a new region, an interface that moves. */
+    private class Mover(
+        val what: Any,
+        val rank: Int,
+        val shown: String,
+        val anchor: Anchor,
+        val cluster: Int = 0,
+        /** Negative at the top and positive at the bottom of all that goes to the same place. */
+        val closeness: Int = 0,
     )
 
     private companion object {
@@ -240,6 +386,9 @@ internal class InterfaceRegionPlaces(
         const val PRIVATE = 10_001
         const val NESTED_TYPES = 10_002
         const val COMPANION = 10_003
+
+        /** Overloads that go to the same place stand together there. */
+        val MOVER_ORDER = compareBy<Mover>({ it.closeness }, { it.rank }, { it.cluster })
     }
 }
 

@@ -42,14 +42,17 @@ import org.jetbrains.kotlin.psi.psiUtil.parentsWithSelf
  * - A region holds the overrides that the interface declares, itself or through its parents, and private helpers.
  *   A function that several interfaces declare belongs to the first of them in the header.
  * - Overrides follow the order of the interface when detekt can read its source.
- * - Named feature groups may stand inside the region, one level deep.
+ *   Two functions have an order when the same interface declares both, so one of a parent has none against one of the child.
+ * - Named feature groups may stand inside the region, one level deep. A group stands at the place of its first override.
  *
  * An interface needs no region when the class overrides none of its functions, or only functions that belong to an earlier interface.
  * So one with only properties, inherited defaults or a delegate needs none. Property overrides and `init` blocks never have to move.
  * An override that only a superclass declares belongs to the functions of its visibility.
  *
  * The one exception is a class whose only interface is a use case contract, see [SingleInterfaceUseCase]. It needs no region.
- * When it has one, the rule checks it as usual.
+ * When a region has the name of the contract, the rule checks the class as usual.
+ *
+ * All fixes of one report fit together, in any order: see [InterfacePlan].
  *
  * Without type resolution, in code that only iOS compiles, the rule still checks the regions of an interface that does not resolve:
  * their order, nesting, duplicates, and functions without `override` in them. detekt has no way to report the rest as unchecked
@@ -59,9 +62,10 @@ import org.jetbrains.kotlin.psi.psiUtil.parentsWithSelf
  * - An override whose owner is unknown, because a type in the header does not resolve and may declare it.
  * - Two interfaces that no region name tells apart, such as `Listener` without a package and `one.Listener`.
  * - Functions that a missing or unnamed marker makes unclear. [ClassMemberOrder] reports the marker.
- * - The order of overrides when the interface comes from another module, and of those that it inherits from its parent.
+ * - The order of overrides when the interface comes from another module.
  * - Whether a private helper belongs to its region.
  * - A region with the name of an interface that holds only properties, types or private helpers.
+ * - A region with the name of an interface inside another region, when it holds no function of that interface.
  * - Interfaces, expect declarations, enum entries, local classes, anonymous objects and scripts. An actual class is checked.
  * - A class that implements a function type, `() -> Unit`, needs a region with the name of the type behind it, `Function0`.
  */
@@ -86,7 +90,7 @@ class InterfaceImplementationRegion(
     private fun checkRegions(klass: KtClassOrObject, body: KtClassBody) {
         val contracts = ClassContracts.of(klass)
         val groups = InterfaceGroups(body, contracts, parseRegions(body))
-        if (contracts.mayBeSingleInterfaceUseCase() && groups.homes.values.none { it.isNamed && it.holdsOverrides }) return
+        if (contracts.mayBeSingleInterfaceUseCase() && !groups.hasRegionNamedAfterInterface()) return
 
         val identities = mutableMapOf<String, Int>()
         InterfaceRegionProblems(klass, body, groups).all().sortedBy { it.location.textRange.startOffset }.forEach { problem ->

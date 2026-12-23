@@ -7,9 +7,7 @@ import app.futured.lint.detekt.layout.OverrideOwner
 import app.futured.lint.detekt.layout.Region
 import app.futured.lint.detekt.layout.RegionProblem
 import app.futured.lint.detekt.layout.Regions
-import app.futured.lint.detekt.layout.analyzed
 import com.intellij.psi.PsiComment
-import org.jetbrains.kotlin.analysis.api.symbols.KaClassSymbol
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.KtClassBody
 import org.jetbrains.kotlin.psi.KtDeclaration
@@ -26,14 +24,6 @@ internal class Home(
     /** False when it holds only private helpers yet. */
     val holdsOverrides: Boolean,
 )
-
-/** An override with the private helpers below it, which move with it. */
-internal class Operation(
-    val function: KtNamedFunction,
-    val helpers: List<KtNamedFunction>,
-) {
-    val functions = listOf(function) + helpers
-}
 
 /** Decides for one class which region belongs to which of its interfaces, and what each region holds. */
 internal class InterfaceGroups(
@@ -59,8 +49,6 @@ internal class InterfaceGroups(
 
     /** Regions with the name of an interface, and functions of the class but no override of that interface. */
     val misnamed: Map<Region, DirectInterface>
-
-    private val ranks = mutableMapOf<KtNamedFunction, Int?>()
 
     init {
         val inner = regions.roots.flatMap { root -> root.nested.flatMap { namedRegions(it, listOf(root)) } }
@@ -101,6 +89,10 @@ internal class InterfaceGroups(
     fun hasEmptyRegion(contract: DirectInterface): Boolean = regions.problems.any { it.kind == RegionProblem.Kind.EMPTY } &&
         regions.roots.any { region -> contracts.interfaceNamed(region.name) == contract && body.declarations.none { it in region } }
 
+    /** Whether a region that is not empty has the name of an interface, wherever it stands. */
+    fun hasRegionNamedAfterInterface(): Boolean =
+        body.declarations.any { declaration -> regions.pathTo(declaration).any { contracts.interfacesNamed(it.name).isNotEmpty() } }
+
     /** The functions in [region], without those in the region of another interface inside it. */
     fun contentOf(region: Region): List<KtNamedFunction> {
         val others = nested.keys.filter { it != region && it.start in region }
@@ -110,54 +102,6 @@ internal class InterfaceGroups(
     /** The shortest name that fits only this interface. Null when there is none. */
     fun nameOf(contract: DirectInterface): String? =
         listOfNotNull(contract.label, contract.qualifiedName).find { contracts.interfaceNamed(it) == contract }
-
-    /** The place of this override among the functions that [contract] itself declares. Null without the source of the interface. */
-    fun rankOf(function: KtNamedFunction, contract: DirectInterface): Int? =
-        if (ownerOf(function) == contract) ranks.getOrPut(function) { declarationOffset(function, contract) } else null
-
-    /** The functions in [region] and in no smaller region, as operations. Helpers above the first one are not among them. */
-    fun operationsIn(region: Region): List<Operation> {
-        val inside = functions.filter { regions.pathTo(it).lastOrNull() == region }
-        return inside.filterNot { it.isPrivate() }.map { function ->
-            Operation(function, inside.dropWhile { it != function }.drop(1).takeWhile { it.isPrivate() })
-        }
-    }
-
-    /**
-     * [overrides] with the private helpers that must not stay in a region without them: those directly below each one,
-     * and all that would be left alone in a region. A helper outside a region stays where it is.
-     */
-    fun withHelpers(overrides: List<KtNamedFunction>): List<Operation> {
-        val operations = overrides.map { function ->
-            val region = regions.pathTo(function).lastOrNull()
-            region?.let { operationsIn(it) }?.find { it.function == function } ?: Operation(function, emptyList())
-        }
-        val moving = operations.flatMap { it.functions }.toMutableSet()
-        val lonely = overrides.flatMap { regions.pathTo(it).asReversed() }.distinct().flatMap { region ->
-            val staying = functions.filter { it in region && it !in moving }
-            staying.takeIf { left -> left.all { it.isPrivate() } }.orEmpty().also { moving += it }
-        }
-        return if (lonely.isEmpty()) {
-            operations
-        } else {
-            operations.dropLast(1) +
-                Operation(overrides.last(), operations.last().helpers + lonely)
-        }
-    }
-
-    /** Puts the operations that have a rank into the order of the interface. The others keep their place. */
-    fun sorted(operations: List<Operation>, contract: DirectInterface): List<Operation> {
-        val ranked = operations.filter { rankOf(it.function, contract) != null }
-        val sorted = ranked.sortedBy { rankOf(it.function, contract) }.iterator()
-        return operations.map { if (it in ranked) sorted.next() else it }
-    }
-
-    private fun declarationOffset(function: KtNamedFunction, contract: DirectInterface): Int? = analyzed(function) {
-        val declared = function.symbol.allOverriddenSymbols.find { overridden ->
-            (overridden.containingDeclaration as? KaClassSymbol)?.classId?.asFqNameString() == contract.qualifiedName
-        }
-        (declared?.psi as? KtNamedFunction)?.takeIf { !it.containingKtFile.isCompiled }?.textRange?.startOffset
-    }
 
     /**
      * [region] and the regions in it that have the name of an interface.
@@ -223,13 +167,6 @@ internal fun InterfaceGroups.ownBandOf(function: KtNamedFunction): FunctionBand?
 
 internal operator fun Region.contains(marker: PsiComment): Boolean =
     marker.textRange.startOffset > start.textRange.startOffset && marker.textRange.startOffset < end.textRange.startOffset
-
-/** Whether [ClassMemberOrder] places [region] with the interfaces, because every override in it stands in a region with such a name. */
-internal fun InterfaceGroups.looksLikeInterface(region: Region): Boolean {
-    val (inherited, own) = functions.filter { it in region && !it.isPrivate() }
-        .partition { function -> regions.pathTo(function).any { contracts.interfacesNamed(it.name).isNotEmpty() } }
-    return inherited.isNotEmpty() && own.none { ownBandOf(it) == FunctionBand.PUBLIC }
-}
 
 /** The declarations in [region] that are no functions. They have a place of their own, so they stay when the region moves. */
 internal fun KtClassBody.othersIn(region: Region): List<KtDeclaration> =

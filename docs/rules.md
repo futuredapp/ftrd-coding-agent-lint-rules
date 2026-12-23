@@ -107,8 +107,11 @@ The name:
 The content:
 
 - A region holds the overrides of its interface, in the order the interface has them, and private helpers.
+- Two functions have an order when the same interface declares both.
+  So the functions of a parent keep the order of the parent, and may stand before or after those that only the child declares.
 - A function that several interfaces declare belongs to the first of them in the header.
 - Named feature groups may stand inside the region, one level deep.
+  A group stands at the place of its first override, so a group with the first and the third function may stand before the second.
 - An interface region stands directly in the class body, not in a feature region.
 
 What needs no region:
@@ -130,7 +133,7 @@ class SearchUseCase : UseCase<SearchUseCase.Args, List<Result>> {
 ```
 
 - `ClassMemberOrder` then wants `execute`, or `build` in Arkitekt, to be the first function.
-- A second interface ends the exception, and so does a region for the contract: the rule checks it as usual.
+- A second interface ends the exception, and so does a region with the name of the contract: the rule then checks the class as usual.
 - A class name that ends with `UseCase` or a function named `execute` is not enough. This fails:
 
 ```kotlin
@@ -149,6 +152,8 @@ What the rule can't check:
   There the rule skips overrides whose interface it can't see, and still checks the order, nesting and duplicates of the regions.
   detekt can't show such a gap in the report without a finding, so a clean report of `iosMain` does not mean that every region is there.
 - The order of overrides, when the interface comes from another module.
+- A region with the name of an interface inside another region, when it holds no function of that interface.
+- When the overrides leave a region that holds other functions too, `ClassMemberOrder` can then report the place of what is left.
 - `ClassMemberOrder` reports malformed markers. This rule stays silent about the functions around them.
 - Test source sets, generated code, scripts and the `_template` scaffolds are not checked.
 

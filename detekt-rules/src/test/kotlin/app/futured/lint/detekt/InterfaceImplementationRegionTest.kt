@@ -67,7 +67,8 @@ class InterfaceImplementationRegionTest {
                     "$MISSING_WHY " +
                     "Fix: move `onOpen()`, `onSearch()` and `onClose()` into a new `// region Screen.Actions`, directly below `start()`.",
                 "`refresh()` implements `Screen.SuspendActions` in `A` outside a region of that interface. $MISSING_WHY " +
-                    "Fix: move `refresh()` into a new `// region Screen.SuspendActions`, directly below `start()`.",
+                    "Fix: move `refresh()` into a new `// region Screen.SuspendActions`, directly below `start()`, " +
+                    "after the new region `Screen.Actions`, which also goes there.",
             )
             assertThat(findings(code).map { it.entity.location.source.line }).containsExactly(LINE_OF_BODY, LINE_OF_BODY + 1)
         }
@@ -470,7 +471,7 @@ class InterfaceImplementationRegionTest {
             ).containsExactly(
                 "move `start()` out of the region `Closing`, directly below `load()`",
                 "move `sync()` out of the region `Closing`, directly below the region `Closing`",
-                "move `onStart()` out of the region `Closing`, directly below `load()`",
+                "move `onStart()` out of the region `Closing`, directly below `load()`, after `start()`, which also goes there",
             )
         }
 
@@ -516,7 +517,7 @@ class InterfaceImplementationRegionTest {
                     override fun onOpen() = Unit
                     // endregion
                 """,
-                "move `onOpen()` into the region `Screen.Actions` that starts with `onSearch()`, in the order of the interface, " +
+                "move `onOpen()` into the region `Screen.Actions` that starts with `onSearch()`, directly above `onSearch()`, " +
                     "and delete the region `Screen.Actions` that starts with `onOpen()`, which is then empty",
             )
         }
@@ -554,23 +555,220 @@ class InterfaceImplementationRegionTest {
         }
 
         @Test
-        fun `does not judge the order of an interface without its source, or of functions from its parent`() {
-            val library = "package lib\ninterface Two { fun a(); fun b() }"
-            val code = """
-                interface P { fun p() }
-                interface C : P { fun c() }
-                class A : C, Comparator<Int> {
-                    // region C
-                    override fun p() = Unit
-                    override fun c() = Unit
-                    // endregion
-                    // region Comparator
-                    override fun compare(a: Int, b: Int) = 0
+        fun `checks the order of inherited functions, but never one of the parent against one of the child`() {
+            fun code(vararg names: String) = """
+                interface Parent<T> { fun load(value: T); fun save() }
+                interface Child : Parent<Int> { fun own() }
+                class A : Child {
+                    // region Child
+                    ${names.joinToString("\n") {
+                if (it == "load") "override fun load(value: Int) = Unit" else "override fun $it() = Unit"
+            }}
                     // endregion
                 }
             """
 
-            assertThat(messages(code, library)).isEmpty()
+            assertThat(fixes(code("save", "load", "own"))).containsExactly("move `save()` directly below `load()`")
+            assertThat(messages(code("load", "own", "save"))).isEmpty()
+            assertThat(messages(code("own", "load", "save"))).isEmpty()
+        }
+
+        @Test
+        fun `a parent orders the functions it declares also when the child repeats one of them`() {
+            val code = """
+                interface Parent { fun load(); fun save() }
+                interface Child : Parent { override fun load() }
+                class A : Child {
+                    // region Child
+                    override fun save() = Unit
+                    override fun load() = Unit
+                    // endregion
+                }
+            """
+
+            assertThat(fixes(code)).containsExactly("move `save()` directly below `load()`")
+        }
+
+        @Test
+        fun `a feature group stands at the place of its first function`() {
+            val header = "class A : Screen.Actions"
+            assertFixes(
+                header,
+                """
+                    // region Screen.Actions
+                    override fun onClose() = Unit
+                    // region Opening
+                    override fun onOpen() = Unit
+                    override fun onSearch(query: String) = Unit
+                    // endregion
+                    // endregion
+                """,
+                "move `onClose()` directly below the region `Opening`",
+            )
+            assertFixes(
+                "abstract $header",
+                """
+                    // region Screen.Actions
+                    // region Close
+                    override fun onClose() = Unit
+                    // endregion
+                    override fun onOpen() = Unit
+                    // endregion
+                """,
+                "move the region `Close` directly below `onOpen()`",
+            )
+            assertClean(
+                header,
+                """
+                    // region Screen.Actions
+                    // region Edges
+                    override fun onOpen() = Unit
+                    override fun onClose() = Unit
+                    // endregion
+                    override fun onSearch(query: String) = Unit
+                    // endregion
+                """,
+            )
+        }
+
+        @Test
+        fun `a feature region beside the region goes to its place in the order`() {
+            assertFixes(
+                "abstract class A : Screen.Actions",
+                """
+                    // region Screen.Actions
+                    override fun onClose() = Unit
+                    // endregion
+                    // region Opening
+                    override fun onOpen() = Unit
+                    // endregion
+                """,
+                "move the region `Opening` into the region `Screen.Actions`, directly above `onClose()`",
+            )
+        }
+
+        @Test
+        fun `a feature region goes into a region that holds only private helpers so far, and that region to its own place`() {
+            assertFixes(
+                "abstract class A : Screen.Actions",
+                """
+                    // region Opening
+                    override fun onOpen() = Unit
+                    // endregion
+                    private fun load() = Unit
+                    // region Screen.Actions
+                    private fun help() = Unit
+                    // endregion
+                """,
+                "move the region `Opening` into the region `Screen.Actions`, directly above `help()`, " +
+                    "and move that region directly above `load()`",
+            )
+        }
+
+        @Test
+        fun `goes below the last function when a type ends the region`() {
+            assertFixes(
+                "abstract class A : Screen.Actions",
+                """
+                    // region Screen.Actions
+                    override fun onOpen() = Unit
+                    class State
+                    // endregion
+                    override fun onClose() = Unit
+                """,
+                "move `onClose()` into the region `Screen.Actions`, directly below `onOpen()`",
+            )
+        }
+
+        @Test
+        fun `the fix for a second region takes only the functions of that interface`() {
+            val body = """
+                // region Screen.Actions
+                override fun onOpen() = Unit
+                // endregion
+                // region Screen.Actions
+                override fun onSearch(query: String) = Unit
+                override suspend fun refresh() = load()
+                private fun load() = Unit
+                // endregion
+                // region Screen.SuspendActions
+                private fun help() = Unit
+                // endregion
+            """
+
+            val code = """
+                $contracts
+                abstract class A : Screen.Actions, Screen.SuspendActions {
+                    $body
+                }
+            """
+
+            assertThat(fixes(code)).containsExactly(
+                "move `onSearch()` to the end of the region `Screen.Actions` that starts with `onOpen()`, " +
+                    "and delete the region `Screen.Actions` that starts with `onSearch()` once it is empty",
+                "move `refresh()` and `load()` into the region `Screen.SuspendActions`, directly above `help()`, " +
+                    "and delete the region `Screen.Actions` that starts with `onSearch()` once it is empty",
+            )
+        }
+
+        @Test
+        fun `does not judge the order of an interface without its source, or of a parent against its child`() {
+            val code = """
+                interface P { fun p() }
+                interface C : P { fun c() }
+                class A : C, ListIterator<Int> {
+                    // region C
+                    override fun p() = Unit
+                    override fun c() = Unit
+                    // endregion
+                    // region ListIterator
+                    override fun previousIndex() = 0
+                    override fun nextIndex() = 0
+                    override fun previous() = 0
+                    override fun hasPrevious() = false
+                    override fun next() = 0
+                    override fun hasNext() = false
+                    // endregion
+                }
+            """
+
+            assertThat(messages(code)).isEmpty()
+        }
+    }
+
+    /** Several findings of one report, which have to fit together. */
+    @Nested
+    inner class OneReport {
+
+        private fun code(vararg body: String) = """
+            interface A { fun a() }
+            interface B { fun b() }
+            class C : A, B {
+            ${body.joinToString("\n")}
+            }
+        """
+
+        @Test
+        fun `two missing regions go to the same place in the order of the header`() {
+            assertThat(fixes(code("override fun b() = Unit", "override fun a() = Unit"))).containsExactlyInAnyOrder(
+                "move `a()` into a new `// region A`, to the top of the class",
+                "move `b()` into a new `// region B`, to the top of the class, after the new region `A`, which also goes there",
+            )
+        }
+
+        @Test
+        fun `both keep their place when they stand in the order of the header`() {
+            assertThat(fixes(code("override fun a() = Unit", "override fun b() = Unit"))).containsExactly(
+                "put `// region A` above `a()` and `// endregion` below it",
+                "put `// region B` above `b()` and `// endregion` below it",
+            )
+        }
+
+        @Test
+        fun `each of the fixes that empty a region together says to delete it`() {
+            val code = code("// region Work", "override fun b() = Unit", "override fun a() = Unit", "// endregion")
+
+            assertThat(fixes(code)).hasSize(2).allMatch { it.endsWith(", and delete the region `Work` once it is empty") }
         }
     }
 
@@ -630,11 +828,11 @@ class InterfaceImplementationRegionTest {
                 header,
                 """
                     // region Screen.Actions
-                    // region Close
-                    override fun onClose() = Unit
-                    // endregion
                     // region Open
                     override fun onOpen() = Unit
+                    // endregion
+                    // region Close
+                    override fun onClose() = Unit
                     // endregion
                     // endregion
                 """,
@@ -671,20 +869,22 @@ class InterfaceImplementationRegionTest {
         }
 
         @Test
-        fun `says to sort the functions when a group without its markers breaks the order of the interface`() {
-            assertFixes(
-                "abstract class A : Screen.Actions",
-                """
+        fun `reports the order apart from the markers of an inner region`() {
+            val code = """
+                $contracts
+                abstract class A : Screen.Actions {
                     // region Screen.Actions
                     override fun onClose() = Unit
                     // region Screen.Actions
                     override fun onOpen() = Unit
                     // endregion
                     // endregion
-                """,
-                "delete the markers of the inner one, and put the functions of the region `Screen.Actions` that starts with `onClose()` " +
-                    "in the order of the interface",
-            )
+                }
+            """
+
+            assertThat(
+                fixes(code),
+            ).containsExactlyInAnyOrder("move `onClose()` directly below `onOpen()`", "delete the markers of the inner one")
         }
 
         @Test
@@ -777,6 +977,23 @@ class InterfaceImplementationRegionTest {
         }
 
         @Test
+        fun `a region with the name of the contract and without execute is misleading`() {
+            val code = """
+                $import
+                class A : UseCase<Int, Int> {
+                    override suspend fun execute(args: Int) = args
+                    // region UseCase
+                    fun cancel() = Unit
+                    // endregion
+                }
+            """
+
+            assertThat(messages(code, useCase)).hasSize(2)
+                .anyMatch { it.startsWith("The region `UseCase` in `A` holds none of the functions of that interface.") }
+                .anyMatch { it.startsWith("`execute()` implements `UseCase` in `A` outside a region of that interface.") }
+        }
+
+        @Test
         fun `an unresolved supertype that may be a superclass keeps the exception open`() {
             val code = """
                 package com.example.core.usecase
@@ -840,7 +1057,7 @@ class InterfaceImplementationRegionTest {
 
             assertThat(untyped(code).map { it.message.substringAfter("Fix: ") }).containsExactly(
                 "move the region `Two` directly below the region `One`.",
-                "move `own()` out of the region `One`, directly above the region `Two`.",
+                "move `own()` out of the region `One`, to the top of the class.",
                 "move the region `One` out of the region `Work`, to the top of the class, " +
                     "and delete the region `Work`, which is then empty.",
             )
