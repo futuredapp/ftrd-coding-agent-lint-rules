@@ -65,6 +65,7 @@ internal class InterfaceRegionFixes(
 
     /** What to do with a [region] that gets another name. [shown] is how the text calls it. */
     fun relocation(region: Region, shown: String = "the region"): Fix {
+        if (region !in places.movable) return Fix("")
         if (places.staysInPlace(region)) {
             val beside = places.placesBeside(region)
             val text = beside.joinToString("") { (members, place) -> ", and move ${names.shown(members)} out of $shown, $place" }
@@ -90,6 +91,13 @@ internal class InterfaceRegionFixes(
     fun moveOut(function: KtNamedFunction, region: Region): Fix {
         val place = places.placeOf(function)
         return Fix("move ${names.shown(function)} out of ${names.shown(region)}, $place", departuresOf(listOf(function) + place.leaving))
+    }
+
+    /** The same for an override that goes to no other region. It takes its helpers along. */
+    fun moveLoose(function: KtNamedFunction, region: Region): Fix {
+        val moving = plan.blockOf(function).functions
+        val place = places.placeOf(function)
+        return Fix("move ${names.shown(moving)} out of ${names.shown(region)}, $place", departuresOf(moving + place.leaving))
     }
 
     /** The end of a [fix]: which regions are empty after it, and which ones only after [all] fixes of the report. */

@@ -118,6 +118,47 @@ class InterfaceImplementationRegionRunTest {
     }
 
     @Test
+    fun `an override file switches one check off and keeps the others`() {
+        file(
+            "src/main/kotlin/A.kt",
+            """
+                interface One { fun a(); fun b() }
+                interface Two { fun c() }
+                interface Three { fun d() }
+
+                class A : One, Two, Three {
+                    // region Two
+                    override fun c() = Unit
+                    // endregion
+                    // region One
+                    override fun b() = Unit
+                    override fun a() = Unit
+                    // endregion
+                    override fun d() = Unit
+                }
+            """.trimIndent(),
+        )
+        fun kinds(vararg off: String): List<String> {
+            val overrides = off.joinToString("") { "\n    $it: false" }
+            return run(overrides = if (off.isEmpty()) null else "futured:\n  InterfaceImplementationRegion:$overrides")
+                .map { it.message }.map { message ->
+                    when {
+                        "outside a region of that interface" in message -> "missing"
+                        "breaks the order of `One`" in message -> "functions"
+                        "breaks the order of the interfaces" in message -> "regions"
+                        else -> message
+                    }
+                }.sorted()
+        }
+
+        assertThat(kinds()).containsExactly("functions", "missing", "regions")
+        assertThat(kinds("requireRegions")).containsExactly("functions", "regions")
+        assertThat(kinds("checkFunctionOrder")).containsExactly("missing", "regions")
+        assertThat(kinds("checkRegionOrder")).containsExactly("functions", "missing")
+        assertThat(kinds("requireRegions", "checkFunctionOrder", "checkRegionOrder")).isEmpty()
+    }
+
+    @Test
     fun `respects Suppress on the function of the finding and on the class`() {
         file(
             "src/main/kotlin/A.kt",

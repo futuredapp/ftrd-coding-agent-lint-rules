@@ -5,10 +5,12 @@ import app.futured.lint.detekt.layout.SingleInterfaceUseCase
 import app.futured.lint.detekt.layout.UseCaseContracts
 import app.futured.lint.detekt.layout.parseRegions
 import dev.detekt.api.Config
+import dev.detekt.api.Configuration
 import dev.detekt.api.Entity
 import dev.detekt.api.Finding
 import dev.detekt.api.Location
 import dev.detekt.api.Rule
+import dev.detekt.api.config
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.KtClass
 import org.jetbrains.kotlin.psi.KtClassBody
@@ -52,6 +54,16 @@ import org.jetbrains.kotlin.psi.psiUtil.parentsWithSelf
  * The one exception is a class whose only interface is a use case contract, see [SingleInterfaceUseCase]. It needs no region.
  * When a region has the name of the contract, the rule checks the class as usual.
  *
+ * Three switches turn a check off. All are on by default:
+ * - `requireRegions`: each implemented interface has a region. Without it, an interface with no region gives no finding.
+ *   Its overrides may stand anywhere but in the region of another interface.
+ * - `checkFunctionOrder`: the overrides follow the order of the interface.
+ * - `checkRegionOrder`: the regions follow the order of the header.
+ *
+ * The name of a region, what it holds, a second region of one interface and the nesting are always checked.
+ * Without `requireRegions` a region with a feature name may hold the only implementation of an interface,
+ * but a region with the name of an interface still has to hold functions of it.
+ *
  * All fixes of one report fit together, in any order: see [InterfacePlan].
  * This rule and [ClassMemberOrder] do not know each other's fixes. When both report one class, apply the fixes of this rule first
  * and run detekt again, until this rule has no finding there. Only then apply those of [ClassMemberOrder].
@@ -74,6 +86,19 @@ class InterfaceImplementationRegion(
     config: Config = Config.empty,
 ) : Rule(config, DESCRIPTION) {
 
+    @Configuration("whether each interface with an override needs a region")
+    private val requireRegions: Boolean by config(true)
+
+    @Configuration("whether the functions in the region of an interface follow the order of that interface")
+    private val checkFunctionOrder: Boolean by config(true)
+
+    @Configuration("whether the regions of the interfaces follow the order of the class header")
+    private val checkRegionOrder: Boolean by config(true)
+
+    private val switches by lazy(LazyThreadSafetyMode.NONE) {
+        InterfaceRegionSwitches(requireRegions, checkFunctionOrder, checkRegionOrder)
+    }
+
     private val useCases by lazy(LazyThreadSafetyMode.NONE) { UseCaseContracts.from(config) }
 
     override fun visitKtFile(file: KtFile) {
@@ -90,7 +115,7 @@ class InterfaceImplementationRegion(
 
     private fun checkRegions(klass: KtClassOrObject, body: KtClassBody) {
         val contracts = ClassContracts.of(klass)
-        val groups = InterfaceGroups(body, contracts, parseRegions(body))
+        val groups = InterfaceGroups(body, contracts, parseRegions(body), switches)
         if (contracts.mayBeSingleInterfaceUseCase() && !groups.hasRegionNamedAfterInterface()) return
 
         val identities = mutableMapOf<String, Int>()

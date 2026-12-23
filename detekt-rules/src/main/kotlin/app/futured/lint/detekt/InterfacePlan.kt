@@ -16,12 +16,8 @@ internal class InterfacePlan(
 ) {
     val order = InterfaceOrder(groups)
 
-    /** The interfaces with overrides but no region that holds them. */
-    val missing: List<DirectInterface> = groups.contracts.interfaces.filter { contract ->
-        val overrides = groups.contracts.overridesOf(contract)
-        groups.homes[contract] == null && groups.nameOf(contract) != null && overrides.isNotEmpty() &&
-            overrides.none { groups.isUnclear(it) } && !groups.hasEmptyRegion(contract)
-    }
+    /** The interfaces that need a new region. */
+    val missing: List<DirectInterface> = if (groups.switches.requireRegions) groups.homeless else emptyList()
 
     /** Regions with a feature name that can go into the region of their interface as they are. */
     val movingGroups: Map<Region, Home> = groups.strays.filterKeys { region ->
@@ -34,10 +30,14 @@ internal class InterfacePlan(
         groups.homes.mapValues { (contract, home) -> overridesOutside(home, contract) } +
             missing.associateWith { groups.contracts.overridesOf(it) }
 
-    /** The functions of the class that leave the region of an interface. */
-    val foreign: List<KtNamedFunction> =
+    private val inInterfaceRegions: List<KtNamedFunction> =
         (groups.homes.values.map { it.region } + groups.duplicates.keys).flatMap { groups.contentOf(it) }.distinct()
-            .filter { groups.isOwn(it) && groups.contracts.bandOf(it) != null }
+
+    /** The functions of the class that leave the region of an interface. */
+    val foreign: List<KtNamedFunction> = inInterfaceRegions.filter { groups.isOwn(it) && groups.contracts.bandOf(it) != null }
+
+    /** The overrides that leave the region of another interface for a place outside regions, see [InterfaceGroups.isLoose]. */
+    val loose: List<KtNamedFunction> = inInterfaceRegions.filter { groups.isLoose(it) }
 
     /** Groups in a group of an interface region. They lose their markers, as the [InterfaceGroups.repeated] ones do. */
     val deep: Map<Region, Region> = groups.homes.values.flatMap { home ->
@@ -52,14 +52,14 @@ internal class InterfacePlan(
 
     /** All functions that leave the region they stand in, but for those that move with the whole region. */
     val leaving: Set<KtNamedFunction> by lazy(LazyThreadSafetyMode.NONE) {
-        overridesThatMove + foreign + helpers.values.flatten() + helpersLeftBy.values.flatten()
+        overridesThatMove + foreign + loose + helpers.values.flatten() + helpersLeftBy.values.flatten()
     }
 
     /** The final content of each region of an interface, and of the feature groups in it. */
     private val sequences = mutableMapOf<Region, BlockSequence>()
 
     init {
-        overridesThatMove.forEach { helpers[it] = helpersBelow(it) }
+        (overridesThatMove + loose).forEach { helpers[it] = helpersBelow(it) }
         val homeRegions = groups.homes.values.map { it.region }.toSet()
         allRegions(groups.regions.roots).filter { it !in homeRegions && it !in movingGroups }.forEach { assignHelpersLeftIn(it) }
         groups.homes.values.forEach { arrange(it) }
@@ -95,7 +95,7 @@ internal class InterfacePlan(
 
     /** Whether [function] leaves [region], although it may stay in one around it. */
     private fun isLeaving(function: KtNamedFunction, region: Region): Boolean =
-        function in overridesThatMove || function in foreign || helpers.values.any { function in it } ||
+        function in overridesThatMove || function in foreign || function in loose || helpers.values.any { function in it } ||
             helpersLeftBy.values.any { function in it } ||
             groups.nested.keys.any { inner -> isMovingOut(inner) && inner.start in region && function in inner }
 

@@ -1,7 +1,9 @@
 package app.futured.lint.detekt
 
 import app.futured.lint.detekt.layout.withoutClasspath
+import dev.detekt.api.Config
 import dev.detekt.api.Rule
+import dev.detekt.test.TestConfig
 import org.assertj.core.api.Assertions.assertThat
 import org.jetbrains.kotlin.config.LanguageVersionSettingsImpl
 import org.junit.jupiter.api.Test
@@ -17,10 +19,18 @@ class LayoutRulesFixTest {
 
     @Test
     fun `the fixes of InterfaceImplementationRegion and then those of ClassMemberOrder leave no finding and lose nothing`() {
-        val classes = randomClasses(SEED, CLASSES)
-        val reports = LayoutReports("Base(), One, Two, Three", INTERFACES.trimIndent())
+        assertFixesWork(randomClasses(SEED, CLASSES))
+    }
+
+    @Test
+    fun `the fixes of both rules work in the same way when an interface needs no region`() {
+        assertFixesWork(randomClasses(SEED, FEW_CLASSES), TestConfig("requireRegions" to false))
+    }
+
+    private fun assertFixesWork(classes: List<List<String>>, regionConfig: Config = Config.empty) {
+        val reports = LayoutReports("Base(), One, Two, Three", INTERFACES.trimIndent(), regionConfig)
         assertThat(reports.findings(classes.map { FixedSource(it) }).values.count { all -> all.distinctBy { it.rule }.size == 2 })
-            .describedAs("classes with findings of both rules").isGreaterThan(CLASSES / 2)
+            .describedAs("classes with findings of both rules").isGreaterThan(classes.size / 2)
 
         val outcomes = ORDERS.flatMap { (name, order) ->
             reports.follow(classes) { all -> order(all.filter { it.rule == REGIONS }.ifEmpty { all }) }.map { name to it }
@@ -85,6 +95,7 @@ class LayoutRulesFixTest {
         const val MEMBERS = "ClassMemberOrder"
         private const val SEED = 48
         private const val CLASSES = 400
+        private const val FEW_CLASSES = 100
         private const val SHOWN = 4
         const val INTERFACES = """
             abstract class Base { open fun onBase() = Unit }
@@ -108,6 +119,7 @@ class LayoutRulesFixTest {
 internal class LayoutReports(
     private val header: String,
     private val declarations: String,
+    private val regionConfig: Config = Config.empty,
 ) {
     /** A finding of one of the rules, with what reads its fix. */
     class Finding(
@@ -170,7 +182,7 @@ internal class LayoutReports(
         val members = of(ClassMemberOrder()) { signature, message, line ->
             Finding(LayoutRulesFixTest.MEMBERS, message, line) { FixedClass(it).read(Found(signature, message, line)) }
         }
-        val regions = of(InterfaceImplementationRegion()) { signature, message, line ->
+        val regions = of(InterfaceImplementationRegion(regionConfig)) { signature, message, line ->
             Finding(LayoutRulesFixTest.REGIONS, message, line) { FixedImplementation(it).read(PrintedFinding(signature, message, line)) }
         }
         return (members + regions).groupBy({ it.first }, { it.second }).mapValues { (_, all) -> all.sortedBy { it.line } }

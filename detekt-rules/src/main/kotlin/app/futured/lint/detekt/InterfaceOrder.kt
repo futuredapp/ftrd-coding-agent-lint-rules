@@ -16,6 +16,8 @@ import org.jetbrains.kotlin.psi.psiUtil.containingClassOrObject
  * So a function of a parent has no order against one that only the child declares.
  * When an interface and its parent, or two parents, disagree about two functions, those have no order,
  * but each of them keeps its order towards every other function.
+ *
+ * With `checkFunctionOrder` off no two functions have an order, so all of them stay and new ones go to the end.
  */
 internal class InterfaceOrder(
     private val groups: InterfaceGroups,
@@ -92,6 +94,7 @@ internal class InterfaceOrder(
     }
 
     private fun isDeclaredBefore(a: KtNamedFunction?, b: KtNamedFunction?): Boolean {
+        if (!groups.switches.checkFunctionOrder) return false
         val contract = a?.let { groups.ownerOf(it) }?.takeIf { b != null && groups.ownerOf(b) == it }
         if (a == null || b == null || contract == null) return false
         val (first, second) = declarationsOf(a, contract) to declarationsOf(b, contract)

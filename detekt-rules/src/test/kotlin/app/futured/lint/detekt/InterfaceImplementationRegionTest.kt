@@ -3,6 +3,7 @@ package app.futured.lint.detekt
 import app.futured.lint.detekt.layout.withTypes
 import app.futured.lint.detekt.layout.withoutClasspath
 import dev.detekt.api.Finding
+import dev.detekt.test.TestConfig
 import org.assertj.core.api.Assertions.assertThat
 import org.jetbrains.kotlin.config.LanguageVersionSettingsImpl
 import org.junit.jupiter.api.Nested
@@ -1470,6 +1471,260 @@ class InterfaceImplementationRegionTest {
         private fun identities(code: String) = findings(code).map { it.entity.signature }
     }
 
+    @Nested
+    inner class Switches {
+
+        private val interfaces = """
+            interface One { fun onA(); fun onB(); fun onC() }
+            interface Two { fun onD(); fun onE() }
+            interface Three { fun onF() }
+        """
+
+        @Test
+        fun `without requireRegions an interface without a region is fine, alone and next to a region`() {
+            assertMessages(
+                """
+                    override fun onC() = Unit
+                    fun load() = 1
+                    // region Two
+                    override fun onD() = Unit
+                    override fun onE() = Unit
+                    // endregion
+                    // region Work
+                    override fun onA() = Unit
+                    override fun onF() = Unit
+                    // endregion
+                    private fun help() = 1
+                """,
+                REQUIRE_REGIONS,
+            )
+        }
+
+        @Test
+        fun `without requireRegions an override outside the region of its interface still goes into it`() {
+            assertMessages(
+                """
+                    override fun onB() = Unit
+                    // region One
+                    override fun onA() = Unit
+                    override fun onC() = Unit
+                    // endregion
+                    override fun onF() = Unit
+                """,
+                REQUIRE_REGIONS,
+                "`onB()` implements `One` in `A`, but stands outside its region. " +
+                    "Why: a reader who opens the region takes it for the whole implementation. " +
+                    "Fix: move `onB()` into the region `One`, directly below `onA()`.",
+            )
+        }
+
+        @Test
+        fun `without requireRegions an override leaves the region of another interface for the class body`() {
+            assertMessages(
+                """
+                    fun load() = 1
+                    // region Two
+                    override fun onA() = Unit
+                    override fun onD() = Unit
+                    // endregion
+                    internal fun sync() = 1
+                """,
+                REQUIRE_REGIONS,
+                "`onA()` implements `One` in `A`, but stands in the region `Two`. " +
+                    "Why: a reader takes it for a part of that implementation. " +
+                    "Fix: move `onA()` out of the region `Two`, directly above the region `Two`.",
+            )
+        }
+
+        /** Outside a region, [ClassMemberOrder] wants the helper with the private functions. */
+        @Test
+        fun `without requireRegions an override that leaves takes its helpers to the private functions`() {
+            val fix = "move `onF()` and `help()` out of the region `Two`, directly above `other()`"
+            val body = """
+                // region Two
+                override fun onD() = Unit
+                override fun onF() = help()
+                private fun help() = Unit
+                // endregion
+                internal fun sync() = 1
+                private fun other() = 1
+            """
+            assertThat(messages(body, REQUIRE_REGIONS).map { it.substringAfter("Fix: ").removeSuffix(".") }).containsExactly(fix)
+            assertClean(
+                """
+                // region Two
+                override fun onD() = Unit
+                // endregion
+                internal fun sync() = 1
+                override fun onF() = help()
+                private fun help() = Unit
+                private fun other() = 1
+                """,
+            )
+        }
+
+        @Test
+        fun `without requireRegions a type in the region makes room for the override and its helpers`() {
+            val body = """
+                // region Two
+                override fun onA() = help()
+                private fun help() = Unit
+                override fun onF() = other()
+                private fun other() = Unit
+                override fun onD() = Unit
+                class Args
+                // endregion
+            """
+            assertThat(messages(body, REQUIRE_REGIONS).map { it.substringAfter("Fix: ").removeSuffix(".") }).containsExactly(
+                "move `onA()` and `help()` out of the region `Two`, directly below the region `Two`, " +
+                    "and move `Args` out of the region `Two`, to the other side of `onA()`, `help()`, `onF()` and `other()`",
+                "move `onF()` and `other()` out of the region `Two`, directly below the region `Two`, " +
+                    "after `onA()` and `help()`, which also go there, " +
+                    "and move `Args` out of the region `Two`, to the other side of `onF()` and `other()`",
+            )
+        }
+
+        @Test
+        fun `without requireRegions a region with the name of an interface but none of its functions needs another name`() {
+            assertMessages(
+                """
+                    // region Two
+                    override fun onA() = Unit
+                    override fun onF() = Unit
+                    // endregion
+                """,
+                REQUIRE_REGIONS,
+                "The region `Two` in `A` holds none of the functions of that interface. " +
+                    "Why: a reader looks for the implementation of `Two` there. " +
+                    "Fix: name the region after what its functions do.",
+            )
+        }
+
+        @Test
+        fun `without requireRegions a feature region may hold a whole implementation, but not under the name of another interface`() {
+            assertMessages(
+                """
+                    // region Work
+                    override fun onF() = Unit
+                    // endregion
+                    // region Two
+                    override fun onA() = Unit
+                    // endregion
+                """,
+                REQUIRE_REGIONS,
+                "The region `Two` holds the implementation of `One` in `A`, but its name does not say so. $MISSING_WHY " +
+                    "Fix: write `// region One`.",
+            )
+        }
+
+        @Test
+        fun `without checkFunctionOrder the functions of a region may have any order, also in a new region and a group`() {
+            assertMessages(
+                """
+                    // region One
+                    // region Save
+                    override fun onC() = Unit
+                    override fun onB() = Unit
+                    // endregion
+                    override fun onA() = Unit
+                    // endregion
+                    override fun onE() = Unit
+                    override fun onD() = Unit
+                """,
+                FUNCTION_ORDER,
+                "`onE()` and `onD()` implement `Two` in `A` outside a region of that interface. $MISSING_WHY " +
+                    "Fix: put `// region Two` above `onE()` and `// endregion` below `onD()`.",
+            )
+        }
+
+        @Test
+        fun `without checkFunctionOrder an override goes to the end of its region`() {
+            assertMessages(
+                """
+                    override fun onA() = Unit
+                    // region One
+                    override fun onC() = Unit
+                    override fun onB() = Unit
+                    // endregion
+                """,
+                FUNCTION_ORDER,
+                "`onA()` implements `One` in `A`, but stands outside its region. " +
+                    "Why: a reader who opens the region takes it for the whole implementation. " +
+                    "Fix: move `onA()` to the end of the region `One`.",
+            )
+        }
+
+        @Test
+        fun `without checkRegionOrder the regions may have any order, and a new one goes below them`() {
+            assertMessages(
+                """
+                    override fun onA() = Unit
+                    fun load() = 1
+                    // region Three
+                    override fun onF() = Unit
+                    // endregion
+                    // region Two
+                    override fun onE() = Unit
+                    override fun onD() = Unit
+                    // endregion
+                """,
+                REGION_ORDER,
+                "`onA()` implements `One` in `A` outside a region of that interface. $MISSING_WHY " +
+                    "Fix: move `onA()` into a new `// region One`, directly below the region `Two`.",
+                "`onE()` breaks the order of `Two` in `A`. " +
+                    "Why: a reader compares the implementation with the interface from top to bottom. " +
+                    "Fix: move `onE()` directly below `onD()`.",
+            )
+        }
+
+        @Test
+        fun `with all switches off the name, the content, a second region and the nesting are still checked`() {
+            val body = """
+                override fun onF() = Unit
+                // region Work
+                fun load() = 1
+                // region Two
+                override fun onE() = Unit
+                override fun onD() = Unit
+                // endregion
+                // endregion
+                // region One
+                override fun onC() = Unit
+                fun save() = 1
+                // endregion
+                // region One
+                override fun onA() = Unit
+                // endregion
+            """
+
+            assertThat(findings(body, REQUIRE_REGIONS, FUNCTION_ORDER, REGION_ORDER).map { it.entity.signature.substringAfter('$') })
+                .containsExactlyInAnyOrder("nested region Two onE()", "foreign save()", "second region One onA()")
+        }
+
+        private fun assertMessages(body: String, off: String, vararg expected: String) {
+            assertThat(messages(body, off)).containsExactly(*expected)
+        }
+
+        private fun assertClean(body: String) {
+            assertThat(messages(body, REQUIRE_REGIONS)).isEmpty()
+            assertThat(otherFindings(classWith(body))).isEmpty()
+        }
+
+        private fun messages(body: String, vararg off: String) = findings(body, *off).map { it.message }
+
+        private fun findings(body: String, vararg off: String): List<Finding> = withTypes(classWith(body)) {
+            InterfaceImplementationRegion(TestConfig(*off.map { name -> name to false }.toTypedArray()))
+                .visitFile(it, LanguageVersionSettingsImpl.DEFAULT)
+        }
+
+        private fun classWith(body: String) = """
+            $interfaces
+            abstract class A : One, Two, Three {
+            ${body.trimIndent()}
+            }
+        """
+    }
+
     private fun assertClean(header: String, body: String) {
         val code = """
             $contracts
@@ -1509,6 +1764,9 @@ class InterfaceImplementationRegionTest {
     private companion object {
         const val MISSING_WHY = "Why: a reader finds the implementation of an interface by the name of its region."
         const val LINE_OF_BODY = 11
+        const val REQUIRE_REGIONS = "requireRegions"
+        const val FUNCTION_ORDER = "checkFunctionOrder"
+        const val REGION_ORDER = "checkRegionOrder"
         const val ONE_CLOSE = "put `// region Closing` above `onClose()` and `// endregion` below it"
     }
 }

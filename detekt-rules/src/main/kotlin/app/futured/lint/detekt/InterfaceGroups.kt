@@ -18,6 +18,7 @@ internal class InterfaceGroups(
     private val body: KtClassBody,
     val contracts: ClassContracts,
     val regions: Regions,
+    val switches: InterfaceRegionSwitches,
 ) {
     val functions = body.declarations.filterIsInstance<KtNamedFunction>()
 
@@ -29,13 +30,16 @@ internal class InterfaceGroups(
 
     val homes: Map<DirectInterface, Home>
 
+    /** The interfaces with overrides but no region that holds them. */
+    val homeless: List<DirectInterface>
+
     /** More regions with the name of an interface that has a [Home], and overrides of it. */
     val duplicates: Map<Region, Home>
 
     /** Regions with another name that hold only the implementation of an interface that has a [Home] elsewhere. */
     val strays: Map<Region, Home>
 
-    /** Regions with the name of an interface, and functions of the class but no override of that interface. */
+    /** Regions with the name of an interface, and functions that stay there but no override of that interface. */
     val misnamed: Map<Region, DirectInterface>
 
     /** The same inside regions with another name, and groups in the region of one interface with the name of another one. */
@@ -47,6 +51,11 @@ internal class InterfaceGroups(
         nested = inner.filterNot { it.isRepeated }.associate { it.region to it.root }
 
         homes = contracts.interfaces.mapNotNull { contract -> homeOf(contract)?.let { contract to it } }.toMap()
+        homeless = contracts.interfaces.filter { contract ->
+            val overrides = contracts.overridesOf(contract)
+            homes[contract] == null && nameOf(contract) != null && overrides.isNotEmpty() &&
+                overrides.none { isUnclear(it) } && !hasEmptyRegion(contract)
+        }
         val homeRegions = homes.values.map { it.region }.toSet()
         duplicates = (regions.roots + nested.keys).filter { it !in homeRegions }.mapNotNull { region ->
             homes[contracts.interfaceNamed(region.name)]?.takeIf { holdsOverridesOf(region, it.contract) }?.let { region to it }
@@ -70,6 +79,9 @@ internal class InterfaceGroups(
     /** Whether no interface declares this function, and it is no private helper either. */
     fun isOwn(function: KtNamedFunction): Boolean =
         !function.isPrivate() && contracts.ownerOf(function).let { it == null || it == OverrideOwner.Superclass }
+
+    /** Whether [function] is an override that needs no region, because its interface has none and the class does not have to add one. */
+    fun isLoose(function: KtNamedFunction): Boolean = !switches.requireRegions && ownerOf(function) in homeless
 
     /** Whether a marker is missing or has no name, so that nobody knows which region holds [function]. */
     fun isUnclear(function: KtNamedFunction): Boolean {
@@ -123,10 +135,14 @@ internal class InterfaceGroups(
             ?: nestedHome?.let { Home(contract, it, isNamed = true, isNested = true, holdsOverrides = true) }
             ?: named.find { region -> contentOf(region).let { inside -> inside.isNotEmpty() && inside.all { it.isPrivate() } } }
                 ?.let { Home(contract, it, isNamed = true, isNested = false, holdsOverrides = false) }
-            ?: regions.roots.find { onlyOwnerIn(it) == contract || ambiguousOwnerIn(it) == contract }
+            ?: regions.roots.find { mayGetNameOfInterface(it) && (onlyOwnerIn(it) == contract || ambiguousOwnerIn(it) == contract) }
                 ?.takeIf { nameOf(contract) != null }
                 ?.let { Home(contract, it, isNamed = false, isNested = false, holdsOverrides = true) }
     }
+
+    /** A region with a feature name is fine where interfaces need no region. One with the name of an interface has to be right. */
+    private fun mayGetNameOfInterface(region: Region): Boolean =
+        switches.requireRegions || contracts.interfacesNamed(region.name).isNotEmpty()
 
     /** The interface that declares every function in [region] but the private helpers, although the region has another name. */
     private fun onlyOwnerIn(region: Region): DirectInterface? {
@@ -143,7 +159,7 @@ internal class InterfaceGroups(
     }
 
     private fun misnamedContract(region: Region): DirectInterface? =
-        misleadingName(region)?.takeIf { contentOf(region).any { isOwn(it) } }
+        misleadingName(region)?.takeIf { contentOf(region).any { isOwn(it) || isLoose(it) } }
 
     /** Only what the interface of [home] declares stays in the [group], so without that nothing is left to give a name to. */
     private fun misnamedGroup(group: Region, home: Home): DirectInterface? =
@@ -162,6 +178,13 @@ internal class InterfaceGroups(
         val isRepeated: Boolean,
     )
 }
+
+/** What the config of [InterfaceImplementationRegion] switches on. */
+internal class InterfaceRegionSwitches(
+    val requireRegions: Boolean,
+    val checkFunctionOrder: Boolean,
+    val checkRegionOrder: Boolean,
+)
 
 /** The region that holds the implementation of [contract]. Every other function of that interface belongs in it. */
 internal class Home(

@@ -165,6 +165,31 @@ class SyncUseCase : Runner {
 
 - The contracts are in `futured` › `useCaseContracts`, see [detekt overrides](../README.md#detekt).
 
+**Switches.**
+A project can turn three checks off in `config/lint-overrides.yml`, each alone or together. All are on by default:
+
+```yaml
+futured:
+  InterfaceImplementationRegion:
+    # reason: the team wants regions only in large classes.
+    requireRegions: false
+```
+
+| Switch | With `false` |
+| --- | --- |
+| `requireRegions` | An interface without a region gives no finding, and no fix asks for a new region |
+| `checkFunctionOrder` | The functions in the region of an interface may have any order |
+| `checkRegionOrder` | The regions of the interfaces may have any order |
+
+The rule always checks the name of a region, what it holds, a second region for one interface and the nesting.
+So without `requireRegions`:
+
+- When an interface has a region, all its overrides still belong in it.
+- When it has none, its overrides may stand anywhere, also in a region with a feature name, but not in the region of another interface.
+  The fix moves such an override out, next to the regions of the interfaces.
+  With private helpers directly below it, it goes to the private functions, because `ClassMemberOrder` wants the helpers there.
+- A region with the name of an interface has to hold functions of it.
+
 **When `ClassMemberOrder` reports the same class.**
 The two rules do not know each other's fixes, so fixes of both at once can clash:
 

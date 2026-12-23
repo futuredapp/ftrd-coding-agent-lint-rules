@@ -2,6 +2,7 @@ package app.futured.lint.detekt
 
 import app.futured.lint.detekt.layout.withoutClasspath
 import dev.detekt.api.Rule
+import dev.detekt.test.TestConfig
 import org.assertj.core.api.Assertions.assertThat
 import org.jetbrains.kotlin.config.LanguageVersionSettingsImpl
 import org.junit.jupiter.api.Test
@@ -16,18 +17,48 @@ class InterfaceRegionFixTest {
 
     @Test
     fun `following the printed fixes leaves no finding, adds none to ClassMemberOrder and loses no member`() {
-        val originals = randomClasses()
+        val kinds = followOneByOne(InterfaceImplementationRegion(), CLASSES)
+
+        assertThat(
+            kinds,
+        ).contains("missing", "label", "name", "nested", "repeated", "second", "group", "owner", "foreign", "deep", "order", "region")
+    }
+
+    @Test
+    fun `all fixes of one report fit together, whatever the order somebody applies them in`() {
+        followAtOnce(InterfaceImplementationRegion(), CLASSES)
+    }
+
+    /** The kind `region` is the order of the regions, and `order` the one of the functions. */
+    @Test
+    fun `the fixes work with each switch off, alone and together, and none comes from a switch that is off`() {
+        val kindOf = mapOf("requireRegions" to "missing", "checkFunctionOrder" to "order", "checkRegionOrder" to "region")
+        val always = listOf("label", "name", "nested", "repeated", "second", "group", "owner", "foreign", "deep")
+
+        SWITCHES_OFF.forEach { off ->
+            val rule = { InterfaceImplementationRegion(TestConfig(*off.map { it to false }.toTypedArray())) }
+            val kinds = followOneByOne(rule(), FEW_CLASSES)
+            followAtOnce(rule(), FEW_CLASSES)
+
+            assertThat(kinds).describedAs("without $off")
+                .containsExactlyInAnyOrderElementsOf(always + kindOf.filterKeys { it !in off }.values)
+        }
+    }
+
+    /** Returns the kinds of the findings on the way. */
+    private fun followOneByOne(rule: InterfaceImplementationRegion, count: Int): Set<String> {
+        val originals = randomClasses(count)
         val classes = originals.map { FixedImplementation(it) }
         val leftovers = mutableListOf<String>()
         // In the dense classes one fix can show a problem that the next one solves. The other test looks at the end of those.
-        var clean = findings(ClassMemberOrder(), classes).let { found -> (0 until CLASSES).filter { it !in found }.toSet() }
-        assertThat(clean.size).describedAs("classes to compare with ClassMemberOrder").isGreaterThan(CLASSES / 10)
+        var clean = findings(ClassMemberOrder(), classes).let { found -> (0 until count).filter { it !in found }.toSet() }
+        assertThat(clean.size).describedAs("classes to compare with ClassMemberOrder").isGreaterThan(count / 10)
         val kinds = mutableSetOf<String>()
 
         var isDone = false
         repeat(MAX_ROUNDS) {
             if (isDone) return@repeat
-            val found = findings(InterfaceImplementationRegion(), classes)
+            val found = findings(rule, classes)
             isDone = found.isEmpty()
             val others = findings(ClassMemberOrder(), classes)
             clean.filter { it in others && !classes[it].hid(others.getValue(it).first()) }.forEach { index ->
@@ -50,21 +81,18 @@ class InterfaceRegionFixTest {
         }
 
         assertThat(leftovers.take(SHOWN)).describedAs("${leftovers.size} in all").isEmpty()
-        assertThat(findings(InterfaceImplementationRegion(), classes).map { (index, left) -> "${classes[index]}\n${left.first().message}" })
+        assertThat(findings(rule, classes).map { (index, left) -> "${classes[index]}\n${left.first().message}" })
             .isEmpty()
-        assertThat(
-            kinds,
-        ).contains("missing", "label", "name", "nested", "repeated", "second", "group", "owner", "foreign", "deep", "order", "region")
         assertKeepsMembers(originals, classes)
+        return kinds
     }
 
-    @Test
-    fun `all fixes of one report fit together, whatever the order somebody applies them in`() {
-        val originals = randomClasses()
+    private fun followAtOnce(rule: InterfaceImplementationRegion, count: Int) {
+        val originals = randomClasses(count)
         val before = originals.map { FixedImplementation(it) }
-        val report = findings(InterfaceImplementationRegion(), before)
+        val report = findings(rule, before)
         val clean = findings(ClassMemberOrder(), before).let { found -> before.indices.filter { it !in found } }
-        assertThat(report.values.count { it.size > 1 }).describedAs("classes with several findings").isGreaterThan(CLASSES / 4)
+        assertThat(report.values.count { it.size > 1 }).describedAs("classes with several findings").isGreaterThan(count / 4)
         val orders = mapOf<String, (List<PrintedFinding>) -> List<PrintedFinding>>(
             "in the order of the report" to { it },
             "in the opposite order" to { it.reversed() },
@@ -80,7 +108,7 @@ class InterfaceRegionFixTest {
                     }
             }
             assertKeepsMembers(originals, classes)
-            val own = findings(InterfaceImplementationRegion(), classes)
+            val own = findings(rule, classes)
             val others = findings(ClassMemberOrder(), classes).filterKeys { it in clean }
                 .mapValues { (index, left) -> left.filterNot { classes[index].hid(it) } }.filterValues { it.isNotEmpty() }
             (own.toList() + others.toList()).map { (index, left) ->
@@ -91,8 +119,8 @@ class InterfaceRegionFixTest {
         assertThat(leftovers.take(SHOWN)).describedAs("${leftovers.size} in all").isEmpty()
     }
 
-    private fun randomClasses(): List<List<String>> = Random(SEED).let { random ->
-        List(CLASSES) { RandomImplementation(random).lines() } + List(CLASSES) { RandomImplementation(random, isDense = true).lines() }
+    private fun randomClasses(count: Int): List<List<String>> = Random(SEED).let { random ->
+        List(count) { RandomImplementation(random).lines() } + List(count) { RandomImplementation(random, isDense = true).lines() }
     }
 
     private fun assertKeepsMembers(originals: List<List<String>>, classes: List<FixedImplementation>) {
@@ -119,6 +147,7 @@ class InterfaceRegionFixTest {
     private companion object {
         const val SEED = 48
         const val CLASSES = 600
+        const val FEW_CLASSES = 60
         const val MAX_ROUNDS = 20
         const val SHOWN = 6
         const val INTERFACES = """
@@ -127,6 +156,14 @@ class InterfaceRegionFixTest {
             interface Two { fun onC(); fun onD(); fun onE() }
             interface Three { fun onF() }
         """
+        val SWITCHES_OFF = listOf(
+            listOf("requireRegions"),
+            listOf("checkFunctionOrder"),
+            listOf("checkRegionOrder"),
+            listOf("requireRegions", "checkFunctionOrder"),
+            listOf("checkFunctionOrder", "checkRegionOrder"),
+            listOf("requireRegions", "checkFunctionOrder", "checkRegionOrder"),
+        )
     }
 }
 

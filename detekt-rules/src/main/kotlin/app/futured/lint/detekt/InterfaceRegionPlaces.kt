@@ -45,8 +45,11 @@ internal class InterfaceRegionPlaces(
     /** The functions that belong to no interface, by their place. */
     private val ownBlocks: List<FunctionBlock>
 
-    /** The regions that can get another place. */
-    private val movable = rootHomes.map { it.region }.toSet() + groups.misnamed.keys
+    /** Below what always stands first. */
+    private val top = Anchor(null, if (body.declarations.any { it is KtEnumEntry }) Side.ENTRIES else Side.TOP)
+
+    /** The regions with a place in the order. One with only overrides that need no region has none once it has another name. */
+    val movable: Set<Region> = rootHomes.map { it.region }.toSet() + groups.misnamed.keys.filter { bandIn(it) != null }
 
     /** The members that stay where they are, in their order. */
     private val staying: List<Item>
@@ -103,15 +106,15 @@ internal class InterfaceRegionPlaces(
     fun staysInPlace(region: Region): Boolean = staying.any { it.region == region }
 
     /** Where the new region of an interface goes. */
-    fun placeOf(contract: DirectInterface): Place = placeOf(contract as Any, "the new region")
+    fun placeOf(contract: DirectInterface): Place = placeOf(contract as Any, listOf("the new region"))
 
     /** Where [region] goes. [shown] is how the message calls it. */
-    fun placeOf(region: Region, shown: String): Place = placeOf(region as Any, shown)
+    fun placeOf(region: Region, shown: String): Place = placeOf(region as Any, listOf(shown))
 
-    /** Where a function of the class goes when it leaves the region of an interface. Next to its overloads, when it has some. */
-    fun placeOf(function: KtNamedFunction): Place = placeOf(function as Any, names.shown(function))
+    /** Where a function goes when it leaves the region of an interface. One of the class goes next to its overloads, when it has some. */
+    fun placeOf(function: KtNamedFunction): Place = placeOf(function as Any, movers.first { it.what == function }.shown)
 
-    private fun placeOf(what: Any, shown: String): Place {
+    private fun placeOf(what: Any, shown: List<String>): Place {
         val mover = movers.first { it.what == what }
         val anchor = mover.anchor
         val others = movers.filter { it.anchor.target == anchor.target && it.anchor.side == anchor.side }.sortedWith(MOVER_ORDER)
@@ -122,16 +125,16 @@ internal class InterfaceRegionPlaces(
             else -> ""
         }
         val between = if (anchor.side.isAbove) {
-            names.before(below.map { it.shown })
+            names.before(below.flatMap { it.shown })
         } else {
-            names.after(above.map { it.shown })
+            names.after(above.flatMap { it.shown })
         }
         val region = anchor.target as? Region ?: return Place(next + between)
         val leaving = leavingFor(mover)
         return if (leaving.isEmpty()) {
             Place(next + between)
         } else {
-            val moved = listOf(shown) + (if (anchor.side.isAbove) above else below).map { it.shown }
+            val moved = shown + (if (anchor.side.isAbove) above else below).flatMap { it.shown }
             val side = "to the other side of ${names.listed(moved)}"
             Place("$next$between, and move ${names.shown(leaving)} out of ${names.shown(region)}, $side", leaving)
         }
@@ -144,7 +147,7 @@ internal class InterfaceRegionPlaces(
         val (above, below) = body.othersIn(region).filter { rankOf(it) != null }.partition { checkNotNull(rankOf(it)) < item.rank }
         fun neighbors(
             side: Side,
-        ) = movers.filter { it.anchor.target == region && it.anchor.side == side }.sortedWith(MOVER_ORDER).map { it.shown }
+        ) = movers.filter { it.anchor.target == region && it.anchor.side == side }.sortedWith(MOVER_ORDER).flatMap { it.shown }
         return listOfNotNull(
             // All of them, because properties keep their order.
             (above to "directly above it${names.before(neighbors(Side.ABOVE))}").takeIf {
@@ -193,7 +196,7 @@ internal class InterfaceRegionPlaces(
 
     private fun moversAround(items: List<Item>): List<Mover> {
         fun mover(what: Any, rank: Int, shown: String, region: Region? = null) =
-            Mover(what, rank, shown, anchorFor(rank, items, region))
+            Mover(what, rank, listOf(shown), anchorFor(rank, items, region))
 
         val newRegions = plan.missing.filter { contract -> items.none { it.run == contract } }
             .map { mover(it, rankOf(it), "the new region `${groups.nameOf(it)}`") }
@@ -223,9 +226,29 @@ internal class InterfaceRegionPlaces(
             } else {
                 -1
             }
-            Mover(function, rank, names.shown(function), anchor, cluster, closeness)
+            Mover(function, rank, listOf(names.shown(function)), anchor, cluster, closeness)
         }
-        return newRegions + homes + misnamed + functions
+        return newRegions + homes + misnamed + functions + plan.loose.map { looseMover(it, items) }
+    }
+
+    /**
+     * An override that needs no region goes next to the regions of the interfaces. With helpers it goes above the private functions,
+     * because outside a region the other rule wants the helpers there, and the override may stand anywhere.
+     */
+    private fun looseMover(function: KtNamedFunction, items: List<Item>): Mover {
+        val moving = plan.blockOf(function).functions
+        val rank = if (moving.size > 1) ABOVE_PRIVATE else rankOf(checkNotNull(groups.ownerOf(function)))
+        val next = items.firstOrNull { it.rank > ABOVE_PRIVATE }?.takeIf { !isLeftBehind(it, items) }
+        val anchor = when {
+            // A type in the region of earlier functions has to make room below that region.
+            moving.size == 1 || (next != null && items.any { it.surrounds(next) && it.rank < rank }) ->
+                anchorFor(rank, items, moving = null)
+
+            next == null -> Anchor(null, Side.END)
+
+            else -> anchorAt(next, items, moving = null, isAbove = true, rank)
+        }
+        return Mover(function, rank, moving.map { names.shown(it) }, anchor)
     }
 
     /** What something with this [rank] goes next to: the last member before it, or else the first one after it. */
@@ -234,13 +257,11 @@ internal class InterfaceRegionPlaces(
         val before = neighbors.lastOrNull { it.rank <= rank }
         val after = neighbors.firstOrNull { it.rank > rank }
         return when {
-            before == null -> anchorAbove(after?.takeIf { !isLeftBehind(it, items) }, items, moving, rank) ?: top()
+            before == null -> anchorAbove(after?.takeIf { !isLeftBehind(it, items) }, items, moving, rank) ?: top
             isLeftBehind(before, items) -> anchorAbove(after, items, moving, rank) ?: Anchor(null, Side.END)
             else -> anchorAt(before, items, moving, isAbove = false, rank)
         }
     }
-
-    private fun top() = Anchor(null, if (body.declarations.any { it is KtEnumEntry }) Side.ENTRIES else Side.TOP)
 
     private fun anchorAbove(item: Item?, items: List<Item>, moving: Region?, rank: Int): Anchor? =
         item?.let { anchorAt(it, items, moving, isAbove = true, rank) }
@@ -274,7 +295,9 @@ internal class InterfaceRegionPlaces(
     private fun bandIn(region: Region): FunctionBand? =
         groups.contentOf(region).filter { groups.isOwn(it) }.mapNotNull { groups.contracts.bandOf(it) }.minOrNull()
 
-    private fun rankOf(contract: DirectInterface): Int = INTERFACES + groups.contracts.interfaces.indexOf(contract)
+    /** The same for all interfaces when their regions may have any order. */
+    private fun rankOf(contract: DirectInterface): Int =
+        INTERFACES + if (groups.switches.checkRegionOrder) groups.contracts.interfaces.indexOf(contract) else 0
 
     private fun rankOf(band: FunctionBand): Int = when (band) {
         FunctionBand.PUBLIC -> PUBLIC
@@ -349,7 +372,8 @@ internal class InterfaceRegionPlaces(
     private class Mover(
         val what: Any,
         val rank: Int,
-        val shown: String,
+        /** How the texts call it. An override that needs no region takes its helpers along. */
+        val shown: List<String>,
         val anchor: Anchor,
         val cluster: Int = 0,
         /** Negative at the top and positive at the bottom of all that goes to the same place. */
@@ -364,9 +388,10 @@ internal class InterfaceRegionPlaces(
         /** Plus the position of the interface in the header. */
         const val INTERFACES = 1_000
         const val INTERNAL_OR_PROTECTED = 10_000
-        const val PRIVATE = 10_001
-        const val NESTED_TYPES = 10_002
-        const val COMPANION = 10_003
+        const val ABOVE_PRIVATE = 10_001
+        const val PRIVATE = 10_002
+        const val NESTED_TYPES = 10_003
+        const val COMPANION = 10_004
 
         /** Overloads that go to the same place stand together there. */
         val MOVER_ORDER = compareBy<Mover>({ it.closeness }, { it.rank }, { it.cluster })

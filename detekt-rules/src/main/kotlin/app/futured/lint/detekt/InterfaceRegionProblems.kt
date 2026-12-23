@@ -38,7 +38,7 @@ internal class InterfaceRegionProblems(
             groups.repeated.map { repeated(it) } +
             groups.duplicates.map { (region, home) -> duplicate(region, home) } +
             groups.strays.map { (region, home) -> stray(region, home) } +
-            (homes.map { it.region } + groups.duplicates.keys).flatMap { foreignFunctions(it) } +
+            (homes.map { it.region } + groups.duplicates.keys).flatMap { foreignFunctions(it) + looseOverrides(it) } +
             plan.deep.map { (group, region) -> deepGroup(group, region) } +
             homes.flatMap { functionOrder(it) } +
             (if (homes.size > 1) fixes.outOfOrder.map { regionOrder(it) } else emptyList())
@@ -128,6 +128,13 @@ internal class InterfaceRegionProblems(
             "${names.shown(function)} stands in the region `${region.name}` in $name, but that interface does not declare it. " +
                 "Why: a reader takes it for a part of the implementation."
         problem("foreign ${function.label}", function, reason, fixes.moveOut(function, region))
+    }
+
+    private fun looseOverrides(region: Region): List<Draft> = groups.contentOf(region).filter { it in plan.loose }.map { function ->
+        val owner = checkNotNull(groups.ownerOf(function)).let { groups.nameOf(it) }
+        val reason = "${names.shown(function)} implements `$owner` in $name, but stands in the region `${region.name}`. " +
+            "Why: a reader takes it for a part of that implementation."
+        problem("owner ${function.label}", function, reason, fixes.moveLoose(function, region))
     }
 
     private fun deepGroup(group: Region, region: Region): Draft {
