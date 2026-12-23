@@ -35,9 +35,6 @@ internal val KtNamedFunction.overloadKey: String
         return if (type != null) "type $type.$name" else "text ${generics.keyOf { reference, numbers -> reference.code(numbers) }}.$name"
     }
 
-/** Deprecated for an endpoint with a context parameter, which the Kotlin 2.0 language version of this module can't call. */
-internal inline fun <R> analyzed(element: KtElement, action: KaSession.() -> R): R = analyze(element, action)
-
 /** The type parameters of [function] that its [receiver] needs, itself or in a bound, with their bounds. */
 private class Generics(
     function: KtNamedFunction,
@@ -79,20 +76,6 @@ private class Generics(
     }
 }
 
-/** The names in this type that can stand for a type parameter. In `Page.T` that is `Page`. */
-private fun KtTypeReference.simpleNames(): List<KtNameReferenceExpression> =
-    collectDescendantsOfType<KtUserType>().filter {
-        it.qualifier == null
-    }.mapNotNull { it.referenceExpression as? KtNameReferenceExpression }
-
-/** The code of this type without comments and blanks, with the [numbers] of the type parameters. */
-private fun KtTypeReference.code(numbers: Map<String, Int>): String {
-    val parameters = simpleNames().mapNotNull { name -> numbers[name.getReferencedName()]?.let { name.textRange to "#$it" } }.toMap()
-    return collectDescendantsOfType<LeafPsiElement>()
-        .filter { it !is PsiWhiteSpace && it !is PsiComment && it.getParentOfType<PsiComment>(strict = true) == null }
-        .joinToString(" ") { parameters[it.textRange] ?: it.text }
-}
-
 /** Writes a resolved type in one form, with the [numbers] of the type parameters. */
 private class TypeText(
     private val numbers: Map<String, Int>,
@@ -116,4 +99,21 @@ private class TypeText(
 
     private fun KaSession.ofArgument(argument: KaTypeProjection): String? =
         if (argument is KaTypeArgumentWithVariance) of(argument.type)?.let { "${argument.variance.label} $it" } else "*"
+}
+
+/** Deprecated for an endpoint with a context parameter, which the Kotlin 2.0 language version of this module can't call. */
+internal inline fun <R> analyzed(element: KtElement, action: KaSession.() -> R): R = analyze(element, action)
+
+/** The names in this type that can stand for a type parameter. In `Page.T` that is `Page`. */
+private fun KtTypeReference.simpleNames(): List<KtNameReferenceExpression> =
+    collectDescendantsOfType<KtUserType>().filter {
+        it.qualifier == null
+    }.mapNotNull { it.referenceExpression as? KtNameReferenceExpression }
+
+/** The code of this type without comments and blanks, with the [numbers] of the type parameters. */
+private fun KtTypeReference.code(numbers: Map<String, Int>): String {
+    val parameters = simpleNames().mapNotNull { name -> numbers[name.getReferencedName()]?.let { name.textRange to "#$it" } }.toMap()
+    return collectDescendantsOfType<LeafPsiElement>()
+        .filter { it !is PsiWhiteSpace && it !is PsiComment && it.getParentOfType<PsiComment>(strict = true) == null }
+        .joinToString(" ") { parameters[it.textRange] ?: it.text }
 }

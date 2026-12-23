@@ -18,32 +18,6 @@ import org.jetbrains.kotlin.psi.KtUserType
 import org.jetbrains.kotlin.psi.psiUtil.parentsWithSelf
 
 /**
- * An interface in the class header.
- * [label] is what its region is called: the resolved name with the enclosing types, without the package and type arguments.
- * [qualifiedName] is null when the type does not resolve. The label is then the name as the header writes it.
- */
-internal class DirectInterface(
-    val entry: KtSuperTypeListEntry,
-    val qualifiedName: String?,
-    val label: String,
-)
-
-/** Where an override comes from. */
-internal sealed interface OverrideOwner {
-
-    /** The first interface in the header that declares the function, itself or through its own supertypes. */
-    class Interface(
-        val contract: DirectInterface,
-    ) : OverrideOwner
-
-    /** No direct interface declares the function, only the superclass or `Any`. */
-    data object Superclass : OverrideOwner
-
-    /** A type that does not resolve may declare it, so nobody may guess. */
-    data object Unknown : OverrideOwner
-}
-
-/**
  * The direct interfaces of a class in header order, and the owner of each override. The three layout rules share it.
  *
  * It works without type resolution too. In code that only iOS compiles, detekt runs without a classpath:
@@ -193,4 +167,30 @@ internal class ClassContracts private constructor(
                 .asReversed()
                 .joinToString(".")
     }
+}
+
+/**
+ * An interface in the class header.
+ * [label] is what its region is called: the resolved name with the enclosing types, without the package and type arguments.
+ * [qualifiedName] is null when the type does not resolve. The label is then the name as the header writes it.
+ */
+internal class DirectInterface(
+    val entry: KtSuperTypeListEntry,
+    val qualifiedName: String?,
+    val label: String,
+)
+
+/** Where an override comes from. */
+internal sealed interface OverrideOwner {
+
+    /** The first interface in the header that declares the function, itself or through its own supertypes. */
+    class Interface(
+        val contract: DirectInterface,
+    ) : OverrideOwner
+
+    /** No direct interface declares the function, only the superclass or `Any`. */
+    data object Superclass : OverrideOwner
+
+    /** A type that does not resolve may declare it, so nobody may guess. */
+    data object Unknown : OverrideOwner
 }

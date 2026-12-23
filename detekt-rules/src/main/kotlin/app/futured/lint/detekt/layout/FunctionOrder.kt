@@ -5,71 +5,6 @@ import org.jetbrains.kotlin.psi.KtDeclaration
 import org.jetbrains.kotlin.psi.KtModifierListOwner
 import org.jetbrains.kotlin.psi.KtNamedFunction
 
-/** The groups of functions, in their order. A file has no protected functions, so there the second one is internal only. */
-internal enum class FunctionBand {
-    PUBLIC,
-    INTERNAL_OR_PROTECTED,
-    PRIVATE,
-    ;
-
-    companion object {
-        /** By the written modifiers. An override without one needs types, see [ClassContracts.bandOf]. */
-        fun of(declaration: KtModifierListOwner): FunctionBand = when {
-            declaration.hasModifier(KtTokens.PRIVATE_KEYWORD) -> PRIVATE
-            declaration.hasModifier(KtTokens.INTERNAL_KEYWORD) -> INTERNAL_OR_PROTECTED
-            declaration.hasModifier(KtTokens.PROTECTED_KEYWORD) -> INTERNAL_OR_PROTECTED
-            else -> PUBLIC
-        }
-    }
-}
-
-/**
- * What the order counts once, at the position of its first function: all functions of an outermost [region],
- * or one function with the less visible overloads next to it. [main] is the function that gives the block its [band].
- */
-internal class FunctionBlock(
-    val band: FunctionBand,
-    val region: Region?,
-    val functions: List<KtNamedFunction>,
-    val main: KtNamedFunction = functions.first(),
-) {
-    val first: KtNamedFunction get() = functions.first()
-}
-
-/** The [functions] break the rules inside [region], measured against [anchor], the first function there that they don't fit. */
-internal class RegionContentProblem(
-    val kind: Kind,
-    val region: Region,
-    val functions: List<KtNamedFunction>,
-    val anchor: KtNamedFunction,
-) {
-    val function: KtNamedFunction get() = functions.first()
-
-    enum class Kind { STARTS_WITH_HELPER, OTHER_BAND }
-}
-
-/**
- * [function] has the same receiver and name as [overload] and the same band, but another function of that band stands between them.
- * To join them, [moving] goes to [place]: [function], the overloads that follow it, and the helpers that belong to them.
- */
-internal class SeparatedOverload(
-    val function: KtNamedFunction,
-    val moving: List<KtNamedFunction>,
-    val place: OverloadPlace,
-) {
-    val overload: KtNamedFunction get() = place.overload
-}
-
-/** Where overloads can join [overload]: directly below or above it, or next to the whole [region] around it. */
-internal class OverloadPlace(
-    val overload: KtNamedFunction,
-    val goesBelow: Boolean,
-    /** Null when the place is next to [overload] itself. */
-    val region: Region? = null,
-    /** Those that can't come along, because the region around [overload] holds another band. They go to their own band. */
-    val leaving: List<KtNamedFunction> = emptyList(),
-)
-
 /**
  * The function order that classes and files share.
  *
@@ -229,6 +164,71 @@ internal class FunctionOrder(
             function.parent.children.firstOrNull { it is KtDeclaration && block.region?.contains(it) == true } is KtNamedFunction
     }
 }
+
+/** The groups of functions, in their order. A file has no protected functions, so there the second one is internal only. */
+internal enum class FunctionBand {
+    PUBLIC,
+    INTERNAL_OR_PROTECTED,
+    PRIVATE,
+    ;
+
+    companion object {
+        /** By the written modifiers. An override without one needs types, see [ClassContracts.bandOf]. */
+        fun of(declaration: KtModifierListOwner): FunctionBand = when {
+            declaration.hasModifier(KtTokens.PRIVATE_KEYWORD) -> PRIVATE
+            declaration.hasModifier(KtTokens.INTERNAL_KEYWORD) -> INTERNAL_OR_PROTECTED
+            declaration.hasModifier(KtTokens.PROTECTED_KEYWORD) -> INTERNAL_OR_PROTECTED
+            else -> PUBLIC
+        }
+    }
+}
+
+/**
+ * What the order counts once, at the position of its first function: all functions of an outermost [region],
+ * or one function with the less visible overloads next to it. [main] is the function that gives the block its [band].
+ */
+internal class FunctionBlock(
+    val band: FunctionBand,
+    val region: Region?,
+    val functions: List<KtNamedFunction>,
+    val main: KtNamedFunction = functions.first(),
+) {
+    val first: KtNamedFunction get() = functions.first()
+}
+
+/** The [functions] break the rules inside [region], measured against [anchor], the first function there that they don't fit. */
+internal class RegionContentProblem(
+    val kind: Kind,
+    val region: Region,
+    val functions: List<KtNamedFunction>,
+    val anchor: KtNamedFunction,
+) {
+    val function: KtNamedFunction get() = functions.first()
+
+    enum class Kind { STARTS_WITH_HELPER, OTHER_BAND }
+}
+
+/**
+ * [function] has the same receiver and name as [overload] and the same band, but another function of that band stands between them.
+ * To join them, [moving] goes to [place]: [function], the overloads that follow it, and the helpers that belong to them.
+ */
+internal class SeparatedOverload(
+    val function: KtNamedFunction,
+    val moving: List<KtNamedFunction>,
+    val place: OverloadPlace,
+) {
+    val overload: KtNamedFunction get() = place.overload
+}
+
+/** Where overloads can join [overload]: directly below or above it, or next to the whole [region] around it. */
+internal class OverloadPlace(
+    val overload: KtNamedFunction,
+    val goesBelow: Boolean,
+    /** Null when the place is next to [overload] itself. */
+    val region: Region? = null,
+    /** Those that can't come along, because the region around [overload] holds another band. They go to their own band. */
+    val leaving: List<KtNamedFunction> = emptyList(),
+)
 
 /**
  * What is wrong with the [functions] in [region], and in the regions inside it.

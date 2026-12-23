@@ -79,21 +79,6 @@ internal class Regions(
         unknownExtents.any { it.contains(declaration.startOffsetSkippingComments) }
 }
 
-/**
- * Reads the regions of one [scope], a class body or a file.
- *
- * A marker is a line comment alone on its line: `// region Name` and `// endregion`, or `//region Name` and `//endregion`,
- * where the closing marker may repeat the name. The words are in lower case.
- * It counts only in the scope it stands in: the parser does not look into the declarations of [scope],
- * so markers in a function body or a nested class, and marker text in strings, KDoc and block comments, are no markers here.
- *
- * A marker inside a declaration, between an annotation and the keyword or between a property and its getter, is none either.
- * Its partner in the scope is then reported as unclosed or orphaned.
- *
- * Known gap: an ordinary comment that starts with the word "region" reads as a marker, as it does in the IDE.
- */
-internal fun parseRegions(scope: PsiElement): Regions = RegionParser(scope).parse()
-
 private class RegionParser(
     private val scope: PsiElement,
 ) {
@@ -203,3 +188,18 @@ private class RegionParser(
         val MARKER = Regex("""//\s*(region|endregion)(\s.*)?""")
     }
 }
+
+/**
+ * Reads the regions of one [scope], a class body or a file.
+ *
+ * A marker is a line comment alone on its line: `// region Name` and `// endregion`, or `//region Name` and `//endregion`,
+ * where the closing marker may repeat the name. The words are in lower case.
+ * It counts only in the scope it stands in: the parser does not look into the declarations of [scope],
+ * so markers in a function body or a nested class, and marker text in strings, KDoc and block comments, are no markers here.
+ *
+ * A marker inside a declaration, between an annotation and the keyword or between a property and its getter, is none either.
+ * Its partner in the scope is then reported as unclosed or orphaned.
+ *
+ * Known gap: an ordinary comment that starts with the word "region" reads as a marker, as it does in the IDE.
+ */
+internal fun parseRegions(scope: PsiElement): Regions = RegionParser(scope).parse()
