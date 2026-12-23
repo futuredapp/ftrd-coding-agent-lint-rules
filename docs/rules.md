@@ -58,6 +58,7 @@ private fun compact(code: String) = code.replace("-", "")
 
 - All functions of a region that are not private belong to one section, and the first function is one of them. A region can also hold private helpers only.
 - A region hides nothing else: a property, a nested type or a function of another section between its functions is still out of place.
+- A region inside a region can group a feature. The outer region keeps the place of all of them, and each one starts with an operation, not with a private helper.
 - A region needs a name, at least one declaration and its `// endregion`. A name after `// endregion` must match.
 - Overloads with the same receiver type and name stand together, also across the boundary of a region.
   Private overloads in a public region may each stay next to their operation.

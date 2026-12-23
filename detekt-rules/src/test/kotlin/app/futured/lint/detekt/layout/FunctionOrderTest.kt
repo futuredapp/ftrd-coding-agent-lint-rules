@@ -235,6 +235,21 @@ class FunctionOrderTest {
     }
 
     @Test
+    fun `the order of generic bounds makes no difference, what they bind does`() {
+        val same = listOf(
+            "<T> T.find()" to "<U> U.find(x: Int)" to ("where T : Number, T : Comparable<T>" to "where U : Comparable<U>, U : Number"),
+            "<T, S> T.find()" to "<S, T> T.find(x: Int)" to
+                ("where T : List<S>, T : Comparable<S>" to "where T : Comparable<S>, T : List<S>"),
+            "<T> T.find()" to "<T : Any?> T.find(x: Int)" to ("" to ""),
+        )
+        same.forEach { (functions, bounds) -> assertThat(typedSeparatedIn(functions, bounds)).describedAs("$bounds").hasSize(1) }
+
+        val different = "<T, S> T.find()" to "<T, S, U> T.find(x: Int)" to
+            ("where T : List<S>, T : Comparable<S>" to "where T : List<S>, T : Comparable<U>")
+        assertThat(typedSeparatedIn(different.first, different.second)).isEmpty()
+    }
+
+    @Test
     fun `receivers of different types make no overloads`() {
         val different = listOf(
             "String.find()" to "String?.find(x: Int)",
@@ -247,6 +262,33 @@ class FunctionOrderTest {
         )
 
         different.forEach { (one, two) -> assertThat(typedSeparatedIn(one, two)).describedAs("$one, $two").isEmpty() }
+    }
+
+    @Test
+    fun `an unresolved receiver matches only when nothing in it can differ`() {
+        val same = listOf(
+            "Page<Int>.find()" to "Page</* item */ Int>.find(x: Int)",
+            "<T : Foo> T.find()" to "<R : Foo> R.find(x: Int)",
+            "<T : Foo> Page<T>.find()" to "<R : /* x */ Foo> Page< R >.find(x: Int)",
+        )
+        val different = listOf(
+            "<T : Foo> T.find()" to "<T : Bar> T.find(x: Int)",
+            "<T : Foo> Page<T>.find()" to "<T> Page<T>.find(x: Int)",
+            "<T, R> Page.T.find()" to "<T, R> Page.R.find(x: Int)",
+        )
+        fun separated(one: String, two: String) = withoutClasspath(
+            """
+            import lib.*
+            fun $one = 1
+            fun other() = 1
+            fun $two = x
+        """,
+        ) { file ->
+            order(file).let { it.separatedOverloads(it.blocks).size }
+        }
+
+        same.forEach { (one, two) -> assertThat(separated(one, two)).describedAs("$one, $two").isEqualTo(1) }
+        different.forEach { (one, two) -> assertThat(separated(one, two)).describedAs("$one, $two").isZero() }
     }
 
     @Test
@@ -348,6 +390,11 @@ class FunctionOrderTest {
         ranks.indices - inOrder(ranks.indices.toList()) { ranks[it] }.toSet()
 
     private fun separatedIn(code: String): List<String> = order(code).let { it.separatedOverloads(it.blocks) }.map { it.function.label }
+
+    private fun typedSeparatedIn(functions: Pair<String, String>, bounds: Pair<String, String>): List<String> {
+        val code = "fun ${functions.first}: Int ${bounds.first} = 1\nfun other() = 1\nfun ${functions.second}: Int ${bounds.second} = x"
+        return withTypes(code) { file -> order(file).let { it.separatedOverloads(it.blocks) }.map { it.toString() } }
+    }
 
     private fun typedSeparatedIn(one: String, two: String): List<String> =
         withTypes(

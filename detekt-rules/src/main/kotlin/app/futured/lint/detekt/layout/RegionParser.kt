@@ -49,10 +49,30 @@ internal class Regions(
     fun pathTo(declaration: KtDeclaration): List<Region> =
         generateSequence(roots.find { declaration in it }) { region -> region.nested.find { declaration in it } }.toList()
 
+    /**
+     * The regions that hold nothing but [declarations], so that moving those leaves them empty.
+     * [target] is a declaration they move next to: a region around it does not get empty. The [moving] region goes with them.
+     */
+    fun emptiedBy(declarations: Collection<KtDeclaration>, target: KtDeclaration? = null, moving: Region? = null): List<Region> {
+        val scope = declarations.firstOrNull()?.parent?.children.orEmpty().filterIsInstance<KtDeclaration>()
+        fun isEmptied(region: Region): Boolean {
+            val inside = scope.filter { it in region }
+            return inside.isNotEmpty() && declarations.containsAll(inside) && (target == null || target !in region)
+        }
+
+        fun emptied(regions: List<Region>): List<Region> =
+            regions.filter { it != moving }.flatMap { region -> listOf(region).filter { isEmptied(it) } + emptied(region.nested) }
+        return emptied(roots)
+    }
+
     /** Whether [other] is the next declaration after [declaration], with no region between them, not even an empty one. */
     fun areAdjacent(declaration: KtDeclaration, other: KtDeclaration): Boolean =
         declaration.siblings(forward = true, withItself = false).firstOrNull { it is KtDeclaration } == other &&
             roots.none { it.start.startOffset in declaration.startOffsetSkippingComments..other.startOffsetSkippingComments }
+
+    /** Whether another region has the same name as [region], so that the name alone does not tell them apart. */
+    fun hasTwin(region: Region): Boolean =
+        generateSequence(roots) { level -> level.flatMap { it.nested }.ifEmpty { null } }.flatten().count { it.name == region.name } > 1
 
     /** Whether a marker is missing in a way that a region might also hold [declaration]. */
     fun isExtentUnknownAt(declaration: KtDeclaration): Boolean =

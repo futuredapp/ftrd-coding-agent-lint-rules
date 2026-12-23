@@ -183,6 +183,21 @@ class ClassContractsTest {
     }
 
     @Test
+    fun `an unresolved supertype of an expect class may be a superclass, that of an expect interface may not`() {
+        val code = """
+            expect class Store() : Base { class Nested : Other }
+            expect object Single : Base
+            expect interface Contract : Base
+        """
+
+        withoutClasspath(code) { file ->
+            assertThat(listOf("Store", "Nested", "Single").flatMap { file.interfaceLabels(it) }).isEmpty()
+            assertThat(ClassContracts.of(file.classNamed("Store")).isComplete).isFalse()
+            assertThat(file.interfaceLabels("Contract")).containsExactly("Base")
+        }
+    }
+
+    @Test
     fun `finds the interface a region names, by its label or its full name`() {
         val code = "class A : lib.ExampleScreen.Actions { override fun onSearch(query: String) = Unit }"
 

@@ -22,38 +22,49 @@ internal enum class FunctionBand {
     }
 }
 
-/** What the order counts once: one function, or all functions of an outermost [region], at the position of the first one. */
+/**
+ * What the order counts once, at the position of its first function: all functions of an outermost [region],
+ * or one function with the less visible overloads next to it. [main] is the function that gives the block its [band].
+ */
 internal class FunctionBlock(
     val band: FunctionBand,
     val region: Region?,
     val functions: List<KtNamedFunction>,
+    val main: KtNamedFunction = functions.first(),
 ) {
     val first: KtNamedFunction get() = functions.first()
 }
 
-/** [function] breaks the rules inside [region], measured against [anchor], the first function there that is not private. */
+/** The [functions] break the rules inside [region], measured against [anchor], the first function there that they don't fit. */
 internal class RegionContentProblem(
     val kind: Kind,
     val region: Region,
-    val function: KtNamedFunction,
+    val functions: List<KtNamedFunction>,
     val anchor: KtNamedFunction,
 ) {
+    val function: KtNamedFunction get() = functions.first()
+
     enum class Kind { STARTS_WITH_HELPER, OTHER_BAND }
 }
 
-/** [function] has the same receiver and name as [overload] and the same band, but another function of that band stands between them. */
+/**
+ * [function] has the same receiver and name as [overload] and the same band, but another function of that band stands between them.
+ * To join them, [moving] goes directly next to [overload]: [function], the overloads that follow it, and the helpers that belong to them.
+ */
 internal class SeparatedOverload(
     val function: KtNamedFunction,
+    val moving: List<KtNamedFunction>,
     val overload: KtNamedFunction,
+    val goesBelow: Boolean,
 )
 
 /**
  * The function order that classes and files share.
  *
- * - A region counts as one [FunctionBlock] with the band of its first function that is not private, so a helper can stay
- *   next to its operation. Its other functions that are not private must have the same band. A private-only region stays private.
+ * - A region counts as one [FunctionBlock] with the band of its most visible function, so a helper can stay
+ *   next to its operation. What stands in it follows [contentProblems]. A private-only region stays private.
  * - Overloads stay together, see [overloadKey]. The boundary of a region alone does not separate them.
- * - A less visible overload directly next to its more visible one belongs to it and gets no block of its own.
+ * - A less visible overload directly next to its more visible one belongs to its block.
  *
  * [functions] are the direct functions of one scope in source order.
  * [bandOf] returns null for a function that this order must not judge, such as an override with an unknown owner.
@@ -80,68 +91,136 @@ internal class FunctionOrder(
     init {
         val byRegion = functions.groupBy { regions.pathTo(it).firstOrNull() }
         val regionBlocks = byRegion.mapNotNull { (region, inside) -> region?.let { blockOf(it, inside) } }
-        val single = byRegion[null].orEmpty()
-            .filterNot { bands[it] == FunctionBand.PRIVATE && regions.isExtentUnknownAt(it) }
-            .minus(overloadsNextToMoreVisibleOnes(functions, regions))
-            .mapNotNull { function -> bands[function]?.let { FunctionBlock(it, region = null, listOf(function)) } }
+        val single = blocksOutsideRegions(byRegion[null].orEmpty(), regions)
+            .filterNot { it.band == FunctionBand.PRIVATE && regions.isExtentUnknownAt(it.main) }
         blocks = (regionBlocks + single).sortedBy { functions.indexOf(it.first) }
-        regionProblems = regionBlocks.flatMap { problemsIn(it) }
+        regionProblems = regionBlocks.flatMap { contentProblems(checkNotNull(it.region), it.functions, bands::get) }
     }
 
     /**
      * The overloads in [blocks] that another function of their band separates, in one region, across its boundary or outside regions.
      * A private helper of a public region is not among them, because it may stay next to its operation.
-     * For a run of overloads only its first function is here, because the rest moves with it.
+     * Overloads that follow each other move together, so they are one problem. One group stays, see [homeOf].
      * Pass the blocks that are in their place, so that one problem gives one finding.
      */
     fun separatedOverloads(blocks: Collection<FunctionBlock>): List<SeparatedOverload> =
         blocks.groupBy { it.band }.values.flatMap { sameBand ->
-            separated(sameBand.flatMap { block -> block.functions.filter { bands[it] == block.band } })
+            runsOfOverloads(sameBand).groupBy { overloadKeys[it.first().function] }.filterKeys { it != null }.values.flatMap { runs ->
+                val home = homeOf(runs)
+                val homeIndex = runs.indexOf(home)
+                (runs - setOf(home)).map { run ->
+                    val goesBelow = runs.indexOf(run) > homeIndex
+                    SeparatedOverload(run.first().function, run.flatMap { it.withHelpers() }, home.neighbor(goesBelow), goesBelow)
+                }
+            }
         }
+
+    /** The overload in [blocks] that [block] can join, when [block] itself is out of place. */
+    fun overloadIn(blocks: Collection<FunctionBlock>, block: FunctionBlock): KtNamedFunction? = overloadKeys[block.main]
+        ?.takeIf { block.region == null }
+        ?.let { key -> runsOfOverloads(blocks.filter { it.band == block.band }).filter { overloadKeys[it.first().function] == key } }
+        ?.takeIf { it.isNotEmpty() }
+        ?.let { homeOf(it).neighbor(goesBelow = true) }
 
     private fun blockOf(region: Region, inside: List<KtNamedFunction>): FunctionBlock? {
         val operations = inside.filter { bands[it] != FunctionBand.PRIVATE }
-        val band = if (operations.isEmpty()) FunctionBand.PRIVATE else operations.firstNotNullOfOrNull { bands[it] }
+        val band = if (operations.isEmpty()) FunctionBand.PRIVATE else operations.mapNotNull { bands[it] }.minOrNull()
         return band?.let { FunctionBlock(it, region, inside) }
     }
 
-    private fun problemsIn(block: FunctionBlock): List<RegionContentProblem> {
-        val region = checkNotNull(block.region)
-        val anchor = block.functions.find { bands[it] == block.band } ?: return emptyList()
-        if (block.band == FunctionBand.PRIVATE) return emptyList()
-
-        val lateStart = block.first.takeIf { bands[it] == FunctionBand.PRIVATE }
-            ?.let { RegionContentProblem(RegionContentProblem.Kind.STARTS_WITH_HELPER, region, it, anchor) }
-        val otherBands = block.functions
-            .filter { bands[it] !in setOf(null, FunctionBand.PRIVATE, block.band) }
-            .map { RegionContentProblem(RegionContentProblem.Kind.OTHER_BAND, region, it, anchor) }
-        return listOfNotNull(lateStart) + otherBands
-    }
-
-    private fun overloadsNextToMoreVisibleOnes(functions: List<KtNamedFunction>, regions: Regions): Set<KtNamedFunction> {
+    /** One block for each function, and none for a less visible overload next to a more visible one, whose block it joins. */
+    private fun blocksOutsideRegions(functions: List<KtNamedFunction>, regions: Regions): List<FunctionBlock> {
         val runs = mutableListOf<MutableList<KtNamedFunction>>()
-        for (function in functions.filter { regions.pathTo(it).isEmpty() }) {
+        for (function in functions) {
             val run = runs.lastOrNull()
                 ?.takeIf { overloadKeys[function] != null && overloadKeys[it.last()] == overloadKeys[function] }
                 ?.takeIf { regions.areAdjacent(it.last(), function) }
             if (run == null) runs += mutableListOf(function) else run += function
         }
-        return runs.flatMapTo(mutableSetOf()) { run ->
+        return runs.flatMap { run ->
             // An override without a known band is most likely public.
-            val mostVisible = run.minOf { bands[it] ?: FunctionBand.PUBLIC }
-            run.filter { (bands[it] ?: FunctionBand.PUBLIC) > mostVisible }
+            val visibility = run.map { bands[it] ?: FunctionBand.PUBLIC }
+            val mains = run.indices.filter { visibility[it] == visibility.min() }
+            mains.mapIndexedNotNull { index, main ->
+                val from = if (index == 0) 0 else main
+                val to = mains.getOrElse(index + 1) { run.size }
+                bands[run[main]]?.let { FunctionBlock(it, region = null, run.subList(from, to), run[main]) }
+            }
         }
     }
 
-    private fun separated(functions: List<KtNamedFunction>): List<SeparatedOverload> {
-        val lastOverloads = mutableMapOf<String, KtNamedFunction>()
-        return functions.mapIndexedNotNull { index, function ->
-            overloadKeys[function]
-                ?.let { lastOverloads.put(it, function) }
-                ?.takeIf { it != functions[index - 1] }
-                ?.let { SeparatedOverload(function, it) }
+    /** The functions of the band of [blocks], in groups of overloads with no other function of the band between them. */
+    private fun runsOfOverloads(blocks: List<FunctionBlock>): List<List<Operation>> {
+        val runs = mutableListOf<MutableList<Operation>>()
+        for (operation in blocks.flatMap { block -> block.functions.filter { bands[it] == block.band }.map { Operation(it, block) } }) {
+            val key = overloadKeys[operation.function]
+            val run = runs.lastOrNull()?.takeIf { key != null && overloadKeys[it.last().function] == key }
+            if (run == null) runs += mutableListOf(operation) else run += operation
         }
+        return runs
     }
+
+    /** The first group of overloads stays, but private helpers need a region, so a group that has them there wins over one outside. */
+    private fun homeOf(runs: List<List<Operation>>): List<Operation> =
+        runs.first().takeIf { run -> run.any { it.isInRegion } } ?: runs.find { run -> run.any { it.hasHelpers } } ?: runs.first()
+
+    /** The function to go next to, in a region when there is one, for the same reason as in [homeOf]. */
+    private fun List<Operation>.neighbor(goesBelow: Boolean): KtNamedFunction {
+        val candidates = filter { it.isInRegion }.ifEmpty { this }
+        return (if (goesBelow) candidates.last() else candidates.first()).function
+    }
+
+    /** One function of the band of its [block]. */
+    private inner class Operation(
+        val function: KtNamedFunction,
+        val block: FunctionBlock,
+    ) {
+        /** Up to the next operation of its region. */
+        private val helpers: List<KtNamedFunction> = if (block.region == null || block.band == FunctionBand.PRIVATE) {
+            emptyList()
+        } else {
+            block.functions.dropWhile { it != function }.drop(1).takeWhile { bands[it] == FunctionBand.PRIVATE }
+        }
+        val isInRegion = block.region != null
+        val hasHelpers = helpers.isNotEmpty()
+
+        fun withHelpers(): List<KtNamedFunction> = listOf(function) + if (isInRegion) helpers else block.functions - function
+    }
+}
+
+/**
+ * What is wrong with the [functions] in [region], and in the regions inside it.
+ * The first function is no private helper, unless all are, and those that are not private have the band of the most visible one.
+ * A function that a region reports is not reported again for a region around or inside it.
+ */
+internal fun contentProblems(
+    region: Region,
+    functions: List<KtNamedFunction>,
+    bandOf: (KtNamedFunction) -> FunctionBand?,
+): List<RegionContentProblem> {
+    if (functions.all { bandOf(it) == FunctionBand.PRIVATE }) return emptyList()
+    val band = functions.mapNotNull(bandOf).minOrNull()
+    val otherBand = functions.filter { bandOf(it) !in setOf(null, FunctionBand.PRIVATE, band) }
+    val staying = functions - otherBand.toSet()
+    val first = staying.first { bandOf(it) != FunctionBand.PRIVATE }
+
+    val nested = region.nested.flatMap { inner -> contentProblems(inner, staying.filter { it in inner }, bandOf) }
+    val leading = staying.takeWhile { bandOf(it) == FunctionBand.PRIVATE } - nested.flatMap { it.functions }.toSet()
+    return listOfNotNull(
+        leading.takeIf { it.isNotEmpty() }?.let { RegionContentProblem(RegionContentProblem.Kind.STARTS_WITH_HELPER, region, it, first) },
+    ) +
+        otherBand.map {
+            RegionContentProblem(
+                RegionContentProblem.Kind.OTHER_BAND,
+                region,
+                listOf(it),
+                functions.first { function ->
+                    bandOf(function) ==
+                        band
+                },
+            )
+        } +
+        nested
 }
 
 /**

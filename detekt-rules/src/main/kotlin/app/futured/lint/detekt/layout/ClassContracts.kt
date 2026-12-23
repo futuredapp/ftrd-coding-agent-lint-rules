@@ -15,6 +15,7 @@ import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.jetbrains.kotlin.psi.KtSuperTypeCallEntry
 import org.jetbrains.kotlin.psi.KtSuperTypeListEntry
 import org.jetbrains.kotlin.psi.KtUserType
+import org.jetbrains.kotlin.psi.psiUtil.parentsWithSelf
 
 /**
  * An interface in the class header.
@@ -172,12 +173,17 @@ internal class ClassContracts private constructor(
 
         /**
          * A superclass has its constructor call in the header, `Base()`, so an entry without one is an interface.
-         * Only a class whose secondary constructors call `super()` may leave the call out.
+         * Only a class whose secondary constructors call `super()`, or an expect declaration, may leave the call out.
          */
         private fun KtSuperTypeListEntry.isInterfaceBySyntax(): Boolean {
             val klass = parent?.parent as? KtClassOrObject
-            val callsSuperElsewhere = klass != null && klass.primaryConstructor == null && klass.secondaryConstructors.isNotEmpty()
-            return this is KtDelegatedSuperTypeEntry || (this !is KtSuperTypeCallEntry && !callsSuperElsewhere)
+            return this is KtDelegatedSuperTypeEntry || (this !is KtSuperTypeCallEntry && klass?.mayLeaveOutSuperCall() != true)
+        }
+
+        private fun KtClassOrObject.mayLeaveOutSuperCall(): Boolean {
+            val callsItElsewhere = primaryConstructor == null && secondaryConstructors.isNotEmpty()
+            val isExpect = parentsWithSelf.any { it is KtClassOrObject && it.hasModifier(KtTokens.EXPECT_KEYWORD) }
+            return isImplementation() && (callsItElsewhere || isExpect)
         }
 
         private fun KtSuperTypeListEntry.writtenName(): String =
