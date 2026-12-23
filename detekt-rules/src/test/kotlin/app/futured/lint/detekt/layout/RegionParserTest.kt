@@ -285,6 +285,39 @@ class RegionParserTest {
     }
 
     @Test
+    fun `calls each region by words that fit no other one`() {
+        fun region(vararg content: String) = listOf("// region Work", *content, "// endregion").joinToString("\n")
+        fun shown(body: String): List<String> {
+            val regions = inClass(body)
+            return generateSequence(regions.roots) { level -> level.flatMap { it.nested }.ifEmpty { null } }.flatten()
+                .map { regions.shown(it, start = "`a()`") }.toList()
+        }
+        val a = "fun a() = Unit"
+
+        assertThat(shown(region(a))).containsExactly("the region `Work`")
+        assertThat(shown("${region(a)}\n${region(a)}")).containsOnly("the region `Work` that starts with `a()`")
+        assertThat(shown(region(region(a)))).containsExactly("the outer region `Work`", "the inner region `Work`")
+        assertThat(shown(region(region(region(region(a)))))).containsExactly(
+            "the outer region `Work`",
+            "the 2nd outermost region `Work`",
+            "the 3rd outermost region `Work`",
+            "the inner region `Work`",
+        )
+        // Only the inner ones share their words.
+        assertThat(shown(region(region(a), region(a)))).containsExactly(
+            "the outer region `Work`",
+            "the inner region `Work` that starts with `a()`",
+            "the inner region `Work` that starts with `a()`",
+        )
+        // A plain name would fit all three.
+        assertThat(shown("${region(region(a))}\n${region(a)}")).containsExactly(
+            "the outer region `Work`",
+            "the region `Work` that starts with `a()`",
+            "the inner region `Work`",
+        )
+    }
+
+    @Test
     fun `the message says what, why and how to fix`() {
         Kind.entries.forEach { kind ->
             val marker = inClass("// region A\nfun a() = Unit").problems.single().marker
