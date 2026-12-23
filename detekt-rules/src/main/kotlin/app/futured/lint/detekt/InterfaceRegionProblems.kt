@@ -39,7 +39,7 @@ internal class InterfaceRegionProblems(
         val drafts = plan.missing.map { missing(it) } +
             homes.flatMap { misplaced(it) } +
             homes.filterNot { it.isNamed }.map { wrongLabel(it) } +
-            groups.misnamed.map { (region, contract) -> misnamed(region, contract) } +
+            (groups.misnamed + groups.misnamedInside).map { (region, contract) -> misnamed(region, contract) } +
             groups.nested.filterKeys { it !in groups.duplicates }.map { (region, root) -> nested(region, root) } +
             groups.repeated.map { repeated(it) } +
             groups.duplicates.map { (region, home) -> duplicate(region, home) } +
@@ -94,7 +94,7 @@ internal class InterfaceRegionProblems(
     private fun misnamed(region: Region, contract: DirectInterface): Draft {
         val reason = "The region `${region.name}` in $name holds none of the functions of that interface. " +
             "Why: a reader looks for the implementation of `${groups.nameOf(contract) ?: contract.label}` there."
-        val relocation = fixes.relocation(region)
+        val relocation = if (region in groups.misnamedInside) Fix("") else fixes.relocation(region)
         return problem(
             "name of region",
             region,

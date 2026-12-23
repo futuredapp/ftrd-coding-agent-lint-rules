@@ -16,10 +16,11 @@ class InterfaceRegionFixTest {
 
     @Test
     fun `following the printed fixes leaves no finding, adds none to ClassMemberOrder and loses no member`() {
-        val originals = Random(SEED).let { random -> List(CLASSES) { RandomImplementation(random).lines() } }
+        val originals = randomClasses()
         val classes = originals.map { FixedImplementation(it) }
         val leftovers = mutableListOf<String>()
-        var clean = findings(ClassMemberOrder(), classes).let { found -> classes.indices.filter { it !in found }.toSet() }
+        // In the dense classes one fix can show a problem that the next one solves. The other test looks at the end of those.
+        var clean = findings(ClassMemberOrder(), classes).let { found -> (0 until CLASSES).filter { it !in found }.toSet() }
         assertThat(clean.size).describedAs("classes to compare with ClassMemberOrder").isGreaterThan(CLASSES / 10)
         val kinds = mutableSetOf<String>()
 
@@ -59,7 +60,7 @@ class InterfaceRegionFixTest {
 
     @Test
     fun `all fixes of one report fit together, whatever the order somebody applies them in`() {
-        val originals = Random(SEED).let { random -> List(CLASSES) { RandomImplementation(random).lines() } }
+        val originals = randomClasses()
         val before = originals.map { FixedImplementation(it) }
         val report = findings(InterfaceImplementationRegion(), before)
         val clean = findings(ClassMemberOrder(), before).let { found -> before.indices.filter { it !in found } }
@@ -88,6 +89,10 @@ class InterfaceRegionFixTest {
         }
 
         assertThat(leftovers.take(SHOWN)).describedAs("${leftovers.size} in all").isEmpty()
+    }
+
+    private fun randomClasses(): List<List<String>> = Random(SEED).let { random ->
+        List(CLASSES) { RandomImplementation(random).lines() } + List(CLASSES) { RandomImplementation(random, isDense = true).lines() }
     }
 
     private fun assertKeepsMembers(originals: List<List<String>>, classes: List<FixedImplementation>) {
@@ -141,11 +146,21 @@ private class PrintedFinding(
  */
 private class RandomImplementation(
     private val random: Random,
+    private val isDense: Boolean = false,
 ) {
     private val overrides = listOf("onA", "onB", "onC", "onD", "onE", "onF").shuffled(random).toMutableList()
     private var number = 0
 
-    fun lines(): List<String> {
+    fun lines(): List<String> = if (isDense) dense() else sections()
+
+    /** Little but large regions, with groups, properties and types in them. */
+    private fun dense(): List<String> {
+        val large = region(regionName(), List(random.nextInt(2, 6)) { element(depth = 0) }.flatten())
+        val others = List(random.nextInt(3)) { implementation() }
+        return (others + listOf(large)).shuffled(random).flatten()
+    }
+
+    private fun sections(): List<String> {
         val sections = listOf(
             some(2) { "val v${number++} = 1" },
             some(2) { "fun ${name()}(p: P${number++}) = 1" } +
@@ -174,10 +189,12 @@ private class RandomImplementation(
         else -> region(regionName(), List(random.nextInt(1, 4)) { element(depth = 0) }.flatten())
     }
 
-    private fun element(depth: Int): List<String> = when (random.nextInt(12)) {
+    private fun element(depth: Int): List<String> = when (random.nextInt(if (isDense) 14 else 12)) {
         0 -> listOf("private fun help${number++}() = 1")
         1 -> listOf("fun ${name()}(p: P${number++}) = 1")
         2 -> if (random.nextBoolean()) listOf("internal fun sync${number++}() = 1") else listOf("val v${number++} = 1")
+        12 -> listOf("val v${number++} = 1")
+        13 -> listOf("class T${number++} { }")
         3, 4 -> if (depth < 2) region(regionName(), List(random.nextInt(1, 3)) { element(depth + 1) }.flatten()) else listOf(override())
         5, 6 -> listOf(override(), "private fun help${number++}() = 1")
         else -> listOf(override())
@@ -314,7 +331,7 @@ private class FixedImplementation(
             val content = moving(region)
             lines -= content.toSet()
             val block = if (newRegion.isEmpty()) content else listOf(Line("// region $newRegion")) + content + Line("// endregion")
-            lines.addAll(place(target), block)
+            lines.addAll(place(target ?: region), block)
             lastMoved = block
             // What stands in a region that moves only comes along.
             moved += if (block.first().text.startsWith("//")) block.take(1) else block
@@ -354,6 +371,11 @@ private class FixedImplementation(
             }
         }
         val isBelow = side == "below"
+        if (name ==
+            "it"
+        ) {
+            return { region -> checkNotNull(region).let { if (isBelow) lines.indexOf(it.end) + 1 else lines.indexOf(it.start) } }
+        }
         val next = if (isRegion(name)) regionNamed(name).let { if (isBelow) it.end else it.start } else memberNamed(name)
         return { _ -> lines.indexOf(next).also { check(it >= 0) { "$place is gone" } } + if (isBelow) 1 else 0 }
     }
@@ -437,9 +459,10 @@ private class FixedImplementation(
         val NEW_NAME = Regex("write `// region (\\w+)`")
         val LEAVING = Regex("move ($MEMBERS) out of ($REGION_NAME), to the other side of (.+)")
         val OTHERS = Regex("(?:, )?(after|before) ((?:(?:$REGION_NAME|`[^`]+`)(?:, | and )?)+), which also (?:goes|go) there")
-        val NEXT_TO = Regex("directly (above|below) ($REGION_NAME|`[^`]+`)")
+        val NEXT_TO = Regex("directly (above|below) ($REGION_NAME|`[^`]+`|it)")
         val MOVE = Regex(
-            "move ($REGION_NAME|the region|that region|$MEMBERS)(?: without ($MEMBERS))?(?: out of (?:$REGION_NAME))?" +
+            "move ($REGION_NAME|the region|that region|$MEMBERS)(?: without ($MEMBERS))?" +
+                "(?: out of (?:$REGION_NAME|the region|that region))?" +
                 "(?: into a new `// region (\\w+)`)?(?: (?:into|to the end of) ($REGION_NAME))?,? ?(.*)",
         )
     }

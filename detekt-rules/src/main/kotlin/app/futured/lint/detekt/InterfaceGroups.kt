@@ -50,6 +50,9 @@ internal class InterfaceGroups(
     /** Regions with the name of an interface, and functions of the class but no override of that interface. */
     val misnamed: Map<Region, DirectInterface>
 
+    /** The same inside regions with another name. */
+    val misnamedInside: Map<Region, DirectInterface>
+
     init {
         val inner = regions.roots.flatMap { root -> root.nested.flatMap { namedRegions(it, listOf(root)) } }
         repeated = inner.filter { it.isRepeated }.map { it.region }
@@ -63,12 +66,11 @@ internal class InterfaceGroups(
         strays = regions.roots.filter { it !in homeRegions && it !in duplicates }.mapNotNull { region ->
             homes[onlyOwnerIn(region)]?.let { region to it }
         }.toMap()
-        misnamed = regions.roots.mapNotNull { region ->
-            contracts.interfaceNamed(region.name)
-                ?.takeIf { contract -> homes[contract]?.region != region && !holdsOverridesOf(region, contract) }
-                ?.takeIf { contentOf(region).any { isOwn(it) } }
-                ?.let { region to it }
-        }.toMap()
+        misnamed = regions.roots.mapNotNull { region -> misnamedContract(region)?.let { region to it } }.toMap()
+        // The functions of the class leave the regions of interfaces, so nothing is left to give those a name for.
+        val certain = homeRegions + duplicates.keys
+        misnamedInside = regions.roots.filter { it !in certain }.flatMap { inside(it, certain) }
+            .mapNotNull { region -> misnamedContract(region)?.let { region to it } }.toMap()
     }
 
     /** The interface that [function] implements. Null when it is no override, or a superclass or an unknown type declares it. */
@@ -148,6 +150,14 @@ internal class InterfaceGroups(
         if (candidates.size < 2 || candidates.any { it.qualifiedName == null }) return null
         return contentOf(region).firstNotNullOfOrNull { ownerOf(it) }?.takeIf { it in candidates }
     }
+
+    private fun misnamedContract(region: Region): DirectInterface? = contracts.interfaceNamed(region.name)
+        ?.takeIf { contract -> homes[contract]?.region != region && !holdsOverridesOf(region, contract) }
+        ?.takeIf { contentOf(region).any { isOwn(it) } }
+
+    /** The regions at any depth in [region], but not those in [without]. */
+    private fun inside(region: Region, without: Set<Region>): List<Region> =
+        region.nested.filter { it !in without }.flatMap { listOf(it) + inside(it, without) }
 
     private class NamedRegion(
         val region: Region,

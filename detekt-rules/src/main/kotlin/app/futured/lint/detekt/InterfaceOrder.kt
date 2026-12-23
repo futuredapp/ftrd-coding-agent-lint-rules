@@ -29,7 +29,8 @@ internal class BlockSequence(
  *
  * It compares two overrides only when the same interface declares both, and detekt can read its source.
  * So a function of a parent has no order against one that only the child declares.
- * When the interfaces disagree about two functions, they have no order either.
+ * When an interface and its parent, or two parents, disagree about two functions, those have no order,
+ * but each of them keeps its order towards every other function.
  */
 internal class InterfaceOrder(
     private val groups: InterfaceGroups,
@@ -77,13 +78,8 @@ internal class InterfaceOrder(
         val indices = blocks.withIndex().associate { it.value to it.index }
         val declared = Array(blocks.size) { a -> BooleanArray(blocks.size) { b -> isDeclaredBefore(blocks[a].key, blocks[b].key) } }
         val all = closureOf(declared)
-        // Interfaces that disagree in a circle give no order at all.
-        val isInCircle = blocks.indices.map { all[it][it] }
-        val before = if (isInCircle.none { it }) {
-            all
-        } else {
-            closureOf(Array(blocks.size) { a -> BooleanArray(blocks.size) { b -> declared[a][b] && !isInCircle[a] && !isInCircle[b] } })
-        }
+        // Several parents together can order functions in a circle. Those have no order among each other.
+        val before = closureOf(Array(blocks.size) { a -> BooleanArray(blocks.size) { b -> declared[a][b] && !all[b][a] } })
         return { a, b -> before[indices.getValue(a)][indices.getValue(b)] }
     }
 
@@ -100,8 +96,7 @@ internal class InterfaceOrder(
         if (a == null || b == null || contract == null) return false
         val (first, second) = declarationsOf(a, contract) to declarationsOf(b, contract)
         val common = first.offsets.keys.intersect(second.offsets.keys)
-        val deciding = common.filter { it == first.contract }.ifEmpty { common }
-        return deciding.isNotEmpty() && deciding.all { first.offsets.getValue(it) < second.offsets.getValue(it) }
+        return common.isNotEmpty() && common.all { first.offsets.getValue(it) < second.offsets.getValue(it) }
     }
 
     private fun declarationsOf(function: KtNamedFunction, contract: DirectInterface): Declarations = declarations.getOrPut(function) {

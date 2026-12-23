@@ -57,7 +57,7 @@ internal class InterfacePlan(
     val helpersLeftBy = mutableMapOf<Region, List<KtNamedFunction>>()
 
     /** All functions that leave the region they stand in, but for those that move with the whole region. */
-    private val leaving by lazy(LazyThreadSafetyMode.NONE) {
+    val leaving: Set<KtNamedFunction> by lazy(LazyThreadSafetyMode.NONE) {
         overridesThatMove + foreign + helpers.values.flatten() + helpersLeftBy.values.flatten()
     }
 
@@ -127,7 +127,8 @@ internal class InterfacePlan(
     /** Private helpers alone would make a region of private functions, so the last override or region that leaves takes them along. */
     private fun assignHelpersLeftIn(region: Region) {
         val inside = groups.functions.filter { it in region }
-        val staying = inside.filterNot { isLeaving(it, region) }
+        // Those that belong to the region of an interface around this one stay there. It may hold nothing else yet.
+        val staying = inside.filterNot { isLeaving(it, region) || groups.homes.values.any { home -> it in groups.contentOf(home.region) } }
         if (staying.isEmpty() || staying.any { !it.isPrivate() }) return
         val last = inside.lastOrNull { it in overridesThatMove }
         val inner = groups.nested.keys.lastOrNull { isMovingOut(it) && it.start in region }
@@ -163,7 +164,11 @@ internal class InterfacePlan(
     private fun groupOf(function: KtNamedFunction, region: Region): Region? =
         groups.regions.pathTo(function).dropWhile { it != region }.drop(1).find { it !in deep && it !in groups.repeated }
 
-    private fun deepIn(region: Region, isGroup: Boolean): List<Region> = region.nested.filter { it !in groups.nested }.flatMap { inner ->
+    /** A second region of an interface that keeps a property or a type is an ordinary group once its functions are gone. */
+    private fun staysAsGroup(region: Region) =
+        region !in groups.nested || (region in groups.duplicates && body.othersIn(region).isNotEmpty())
+
+    private fun deepIn(region: Region, isGroup: Boolean): List<Region> = region.nested.filter { staysAsGroup(it) }.flatMap { inner ->
         when {
             inner in groups.repeated -> deepIn(inner, isGroup)
             isGroup -> listOf(inner) + deepIn(inner, isGroup = true)

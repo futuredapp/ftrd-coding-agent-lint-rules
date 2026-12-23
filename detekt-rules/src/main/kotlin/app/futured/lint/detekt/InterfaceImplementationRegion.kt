@@ -65,7 +65,6 @@ import org.jetbrains.kotlin.psi.psiUtil.parentsWithSelf
  * - The order of overrides when the interface comes from another module.
  * - Whether a private helper belongs to its region.
  * - A region with the name of an interface that holds only properties, types or private helpers.
- * - A region with the name of an interface inside another region, when it holds no function of that interface.
  * - Interfaces, expect declarations, enum entries, local classes, anonymous objects and scripts. An actual class is checked.
  * - A class that implements a function type, `() -> Unit`, needs a region with the name of the type behind it, `Function0`.
  */

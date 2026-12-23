@@ -3,8 +3,11 @@ package app.futured.lint.detekt
 import app.futured.lint.detekt.layout.DirectInterface
 import app.futured.lint.detekt.layout.Region
 import org.jetbrains.kotlin.psi.KtClassBody
+import org.jetbrains.kotlin.psi.KtClassInitializer
 import org.jetbrains.kotlin.psi.KtDeclaration
 import org.jetbrains.kotlin.psi.KtNamedFunction
+import org.jetbrains.kotlin.psi.KtProperty
+import org.jetbrains.kotlin.psi.KtSecondaryConstructor
 import org.jetbrains.kotlin.psi.psiUtil.startOffsetSkippingComments
 
 /** What to do about one problem. The regions that [departures] empty come later, because other fixes can help to empty them. */
@@ -62,13 +65,17 @@ internal class InterfaceRegionFixes(
 
     /** Puts a [block] that breaks the order of the interface to its place in the same region. */
     fun reorder(block: Block, content: BlockSequence): Fix {
-        val shown = block.region?.let { names.shown(it) } ?: names.shown(block.functions)
+        val shown = block.region?.let { names.shown(it) + without(it) } ?: names.shown(block.functions)
         return Fix("move $shown ${placeBetween(content, listOf(block))}")
     }
 
     /** What to do with a [region] that gets another name. [shown] is how the text calls it. */
     fun relocation(region: Region, shown: String = "the region"): Fix {
-        if (places.staysInPlace(region)) return Fix("")
+        if (places.staysInPlace(region)) {
+            val beside = places.placesBeside(region)
+            val text = beside.joinToString("") { (members, place) -> ", and move ${names.shown(members)} out of $shown, $place" }
+            return Fix(text, departuresOf(beside.flatMap { it.first }))
+        }
         val place = places.placeOf(region, "it")
         return Fix(", and move $shown${without(region)} $place", staying(region) + departuresOf(place.leaving))
     }
@@ -110,11 +117,16 @@ internal class InterfaceRegionFixes(
     private fun placeInto(region: Region, content: BlockSequence, run: List<Block>): String {
         val following = laterIn(content, run)
         val helper = plan.stayingIn(region).firstOrNull { it.isPrivate() }
+        // Overrides go above private helpers, also when a group holds those.
+        val hasOnlyHelpers = content.fixed.all { it.key == null }
         return when {
-            content.fixed.isEmpty() && helper != null ->
-                "into ${names.shown(region)}, directly above ${names.shown(helper)}${names.before(shownKeys(following))}"
+            hasOnlyHelpers && helper != null -> {
+                val group = content.fixed.find { helper in it.functions }?.region
+                "into ${names.shown(region)}, directly above ${group?.let { names.shown(it) } ?: names.shown(helper)}" +
+                    names.before(shownKeys(following))
+            }
 
-            content.fixed.isEmpty() -> "into ${names.shown(region)}${names.before(shownKeys(following))}"
+            hasOnlyHelpers -> "into ${names.shown(region)}${names.before(shownKeys(following))}"
 
             content.sequence.drop(content.sequence.indexOf(run.first())).none { it in content.fixed } && !hasMoreBelow(region) ->
                 "to the end of ${names.shown(region)}${names.before(shownKeys(following))}"
@@ -130,12 +142,28 @@ internal class InterfaceRegionFixes(
         if (anchor != null) {
             val others = before.drop(before.indexOf(anchor) + 1)
             return "directly below ${anchor.region?.let { names.shown(it) } ?: names.shown(anchor.functions.last())}" +
-                names.after(others.map { block -> block.region?.let { names.shown(it) } ?: names.shown(block.functions.last()) })
+                names.after(shownEnds(others)) +
+                leaving(anchor, shownEnds(listOf(run.last()) + laterIn(content, run))) { !it.isInitialization() }
         }
         val next = content.sequence.first { it in content.fixed }
         return "directly above ${next.region?.let { names.shown(it) } ?: names.shown(next.functions.first())}" +
-            names.before(shownKeys(laterIn(content, run)))
+            names.before(shownKeys(laterIn(content, run))) +
+            leaving(next, shownKeys(listOf(run.first()) + before)) { it.isInitialization() }
     }
+
+    /** What has to leave the group [anchor], so that it does not stand between the group and the [moved] functions. */
+    private fun leaving(anchor: Block, moved: List<String>, isInTheWay: (KtDeclaration) -> Boolean): String {
+        val members = anchor.region?.let { body.othersIn(it) }.orEmpty().filter { isInTheWay(it) && it !in places.leavers }
+        if (members.isEmpty()) return ""
+        return ", and move ${names.shown(
+            members,
+        )} out of ${names.shown(checkNotNull(anchor.region))}, to the other side of ${names.listed(moved)}"
+    }
+
+    private fun KtDeclaration.isInitialization() = this is KtProperty || this is KtClassInitializer || this is KtSecondaryConstructor
+
+    private fun shownEnds(blocks: List<Block>) =
+        blocks.map { block -> block.region?.let { names.shown(it) } ?: names.shown(block.functions.last()) }
 
     /** The others below [run] that go to the same place. */
     private fun laterIn(content: BlockSequence, run: List<Block>): List<Block> =
@@ -147,10 +175,12 @@ internal class InterfaceRegionFixes(
     /** The place of private helpers in [region], which have no order. */
     private fun endOf(region: Region): String {
         val last = plan.sequenceOf(region).sequence.lastOrNull { it in plan.sequenceOf(region).fixed }
+        // In a group that a type ends, because the helpers would stand below the type otherwise.
+        val group = last?.region?.takeIf { group -> body.othersIn(group).all { it.isInitialization() } }
         return if (last == null || !hasMoreBelow(region)) {
             "to the end of ${names.shown(region)}"
         } else {
-            "into ${names.shown(region)}, directly below ${last.region?.let { names.shown(it) } ?: names.shown(last.functions.last())}"
+            "into ${names.shown(region)}, directly below ${group?.let { names.shown(it) } ?: names.shown(last.functions.last())}"
         }
     }
 

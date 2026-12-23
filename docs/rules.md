@@ -108,6 +108,7 @@ The content:
 
 - A region holds the overrides of its interface, in the order the interface has them, and private helpers.
 - Two functions have an order when the same interface declares both.
+  When a child interface repeats them in another order than its parent, those two may stand in any order.
   So the functions of a parent keep the order of the parent, and may stand before or after those that only the child declares.
 - A function that several interfaces declare belongs to the first of them in the header.
 - Named feature groups may stand inside the region, one level deep.
@@ -152,8 +153,8 @@ What the rule can't check:
   There the rule skips overrides whose interface it can't see, and still checks the order, nesting and duplicates of the regions.
   detekt can't show such a gap in the report without a finding, so a clean report of `iosMain` does not mean that every region is there.
 - The order of overrides, when the interface comes from another module.
-- A region with the name of an interface inside another region, when it holds no function of that interface.
-- When the overrides leave a region that holds other functions too, `ClassMemberOrder` can then report the place of what is left.
+- When a region holds the region of an interface next to other functions, `ClassMemberOrder` does not judge those functions.
+  Once the inner region has moved out, it can report their place or their order.
 - `ClassMemberOrder` reports malformed markers. This rule stays silent about the functions around them.
 - Test source sets, generated code, scripts and the `_template` scaffolds are not checked.
 

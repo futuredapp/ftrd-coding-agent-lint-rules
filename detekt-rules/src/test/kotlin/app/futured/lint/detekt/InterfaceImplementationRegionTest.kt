@@ -590,6 +590,181 @@ class InterfaceImplementationRegionTest {
         }
 
         @Test
+        fun `a child that turns two functions of its parent around leaves only their order open`() {
+            fun code(vararg names: String) = """
+                interface Parent { fun a(); fun b(); fun c(); fun d() }
+                interface Child : Parent { override fun c(); override fun a() }
+                abstract class A : Child {
+                    // region Child
+                    ${names.joinToString("\n") { "override fun $it() = Unit" }}
+                    // endregion
+                }
+            """
+
+            assertThat(fixes(code("a", "b", "d", "c"))).containsExactly("move `d()` directly below `c()`")
+            assertThat(fixes(code("b", "a", "c", "d"))).containsExactly("move `b()` directly below `a()`")
+            assertThat(messages(code("a", "b", "c", "d"))).isEmpty()
+            assertThat(messages(code("c", "a", "d"))).isEmpty()
+        }
+
+        @Test
+        fun `parents that order their functions in a circle keep the order towards the others`() {
+            fun code(vararg names: String) = """
+                interface P1 { fun a(); fun b(); fun z() }
+                interface P2 { fun b(); fun c(); fun z() }
+                interface P3 { fun c(); fun a(); fun z() }
+                interface Child : P1, P2, P3
+                class A : Child {
+                    // region Child
+                    ${names.joinToString("\n") { "override fun $it() = Unit" }}
+                    // endregion
+                }
+            """
+
+            assertThat(messages(code("b", "a", "c", "z"))).isEmpty()
+            assertThat(fixes(code("a", "z", "b", "c"))).containsExactly("move `z()` directly below `c()`")
+        }
+
+        @Test
+        fun `a group moves without its properties, and its types make room for a function that goes below it`() {
+            assertFixes(
+                "abstract class A : Screen.Actions",
+                """
+                    // region Screen.Actions
+                    // region Second
+                    val cache = 1
+                    override fun onSearch(query: String) = Unit
+                    // endregion
+                    override fun onOpen() = Unit
+                    // endregion
+                """,
+                "move the region `Second` without `cache` directly below `onOpen()`",
+            )
+            assertFixes(
+                "abstract class A : Screen.Actions",
+                """
+                    // region Screen.Actions
+                    override fun onSearch(query: String) = Unit
+                    // region First
+                    override fun onOpen() = Unit
+                    class State
+                    // endregion
+                    // endregion
+                """,
+                "move `onSearch()` directly below the region `First`, " +
+                    "and move `State` out of the region `First`, to the other side of `onSearch()`",
+            )
+        }
+
+        @Test
+        fun `a renamed region stays, and what stands on the wrong side of its functions leaves it`() {
+            assertFixes(
+                "class A : Closing",
+                """
+                    // region Work
+                    class State
+                    override fun onClose() = Unit
+                    val cache = 1
+                    // endregion
+                """,
+                "write `// region Closing`, and move `cache` out of the region, directly above it, " +
+                    "and move `State` out of the region, directly below it",
+            )
+        }
+
+        @Test
+        fun `a function that leaves goes next to its overload in another region`() {
+            assertFixes(
+                "class A : Closing",
+                """
+                    // region Loading
+                    fun load(id: Int) = Unit
+                    // endregion
+                    fun start() = Unit
+                    // region Closing
+                    override fun onClose() = Unit
+                    fun load(id: String) = Unit
+                    // endregion
+                """,
+                "move `load(String)` out of the region `Closing`, directly below `load(Int)`",
+            )
+        }
+
+        @Test
+        fun `a region that gets functions keeps its helpers, so that no other fix deletes it`() {
+            val code = """
+                interface One { fun a(); fun b() }
+                interface Two { fun c() }
+                class A : One, Two {
+                    // region One
+                    override fun a() = Unit
+                    // endregion
+                    override fun c() = Unit
+                    // region Two
+                    // region Work
+                    // region One
+                    override fun b() = Unit
+                    // endregion
+                    private fun help() = Unit
+                    // endregion
+                    // endregion
+                }
+            """
+
+            assertThat(fixes(code)).containsExactly(
+                "move `c()` into the region `Two`, directly above the region `Work`",
+                "move `b()` to the end of the region `One` that starts with `a()`, " +
+                    "and delete the region `One` that starts with `b()`, which is then empty",
+            )
+        }
+
+        @Test
+        fun `a region with the name of an interface misleads also inside another region`() {
+            assertFixes(
+                "class A : Closing",
+                """
+                    // region Work
+                    // region Closing
+                    fun load() = Unit
+                    // endregion
+                    // endregion
+                    // region Closing
+                    override fun onClose() = Unit
+                    // endregion
+                """,
+                "name the region after what its functions do",
+            )
+        }
+
+        @Test
+        fun `no fix goes next to a region that another fix empties`() {
+            val code = """
+                interface One { fun a() }
+                interface Two { fun b() }
+                class A : One, Two {
+                    // region Two
+                    override fun b() = Unit
+                    internal fun sync() = Unit
+                    fun load() = Unit
+                    // endregion
+                    // region One
+                    override fun a() = Unit
+                    // endregion
+                    // region Cache
+                    val cache = 1
+                    class State
+                    // endregion
+                }
+            """
+
+            assertThat(fixes(code)).noneMatch { "delete the region `Cache`" in it }
+                .contains(
+                    "move `load()` out of the region `Two`, directly below the region `Cache`, " +
+                        "and move `State` out of the region `Cache`, to the other side of `load()` and `sync()`",
+                )
+        }
+
+        @Test
         fun `a feature group stands at the place of its first function`() {
             val header = "class A : Screen.Actions"
             assertFixes(
@@ -1057,7 +1232,7 @@ class InterfaceImplementationRegionTest {
 
             assertThat(untyped(code).map { it.message.substringAfter("Fix: ") }).containsExactly(
                 "move the region `Two` directly below the region `One`.",
-                "move `own()` out of the region `One`, to the top of the class.",
+                "move `own()` out of the region `One`, directly above the region `One`.",
                 "move the region `One` out of the region `Work`, to the top of the class, " +
                     "and delete the region `Work`, which is then empty.",
             )
