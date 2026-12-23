@@ -502,6 +502,17 @@ futured:
 
 A simple name such as `UseCase`, or `*.UseCase`, fails detekt, because it also fits unrelated types.
 
+`InterfaceImplementationRegion` reads the same list: a class whose only interface is one of these contracts needs no region for it.
+Every other class puts the functions of each interface into a region with its name, see [the rule](docs/rules.md#interfaceimplementationregion).
+A project can leave out a folder. The list replaces the team's, so it repeats those items:
+
+```yaml
+futured:
+  InterfaceImplementationRegion:
+    # reason: the legacy screens get their regions when we rewrite them
+    excludes: ['**/src/{test,tests,*Test,*Tests}/**', '**/src/{test,*Test}[A-Z]*/**', '**/build/generated/**', '**/_template/**', '**/legacy/**']
+```
+
 ### Konsist
 
 The rules are test methods of `FuturedArchitectureTests`, so a project overrides them in Kotlin:

@@ -1,0 +1,973 @@
+package app.futured.lint.detekt
+
+import app.futured.lint.detekt.layout.withTypes
+import app.futured.lint.detekt.layout.withoutClasspath
+import dev.detekt.api.Finding
+import org.assertj.core.api.Assertions.assertThat
+import org.jetbrains.kotlin.config.LanguageVersionSettingsImpl
+import org.junit.jupiter.api.Nested
+import org.junit.jupiter.api.Test
+
+class InterfaceImplementationRegionTest {
+
+    private val contracts = """
+        interface Screen {
+            interface Actions { fun onOpen(); fun onSearch(query: String); fun onClose() }
+            interface SuspendActions { suspend fun refresh() }
+        }
+        interface Named { val title: String }
+        interface Closing { fun onClose() }
+        abstract class Base { open fun onStart() = Unit; protected open fun onCreate() = Unit }
+    """
+
+    private val useCase = """
+        package com.example.core.usecase
+
+        interface UseCase<A, T> { suspend fun execute(args: A): T }
+    """
+
+    @Nested
+    inner class Missing {
+
+        @Test
+        fun `allows the example of the issue`() {
+            assertClean(
+                "abstract class A : Screen.Actions, Screen.SuspendActions",
+                """
+                    fun start() = Unit
+
+                    // region Screen.Actions
+                    override fun onSearch(query: String) = search(query.trim())
+                    private fun search(query: String) = println(query)
+                    // endregion
+
+                    // region Screen.SuspendActions
+                    override suspend fun refresh() = Unit
+                    // endregion
+                """,
+            )
+        }
+
+        @Test
+        fun `gives one finding for each interface, on its first override, and names all its functions`() {
+            val code = """
+                $contracts
+                class A : Screen.Actions, Screen.SuspendActions {
+                    override fun onOpen() = Unit
+                    override suspend fun refresh() = Unit
+                    override fun onClose() = Unit
+                    override fun onSearch(query: String) = Unit
+                    fun start() = Unit
+                    internal fun sync() = Unit
+                }
+            """
+
+            assertThat(messages(code)).containsExactly(
+                "`onOpen()`, `onClose()` and `onSearch()` implement `Screen.Actions` in `A` outside a region of that interface. " +
+                    "$MISSING_WHY " +
+                    "Fix: move `onOpen()`, `onSearch()` and `onClose()` into a new `// region Screen.Actions`, directly below `start()`.",
+                "`refresh()` implements `Screen.SuspendActions` in `A` outside a region of that interface. $MISSING_WHY " +
+                    "Fix: move `refresh()` into a new `// region Screen.SuspendActions`, directly below `start()`.",
+            )
+            assertThat(findings(code).map { it.entity.location.source.line }).containsExactly(LINE_OF_BODY, LINE_OF_BODY + 1)
+        }
+
+        @Test
+        fun `only asks for the markers when the functions already stand together in their place`() {
+            assertFixes(
+                "class A : Screen.SuspendActions, Closing",
+                """
+                    // region Screen.SuspendActions
+                    override suspend fun refresh() = Unit
+                    // endregion
+                    override fun onClose() = close()
+                    private fun close() = Unit
+                """,
+                "put `// region Closing` above `onClose()` and `// endregion` below it",
+            )
+            assertFixes(
+                "open class A : Screen.Actions",
+                """
+                    override fun onOpen() = open()
+                    private fun open() = Unit
+                    override fun onSearch(query: String) = Unit
+                    override fun onClose() = Unit
+                """,
+                "put `// region Screen.Actions` above `onOpen()` and `// endregion` below `onClose()`",
+            )
+        }
+
+        @Test
+        fun `names a place next to the regions of the other interfaces`() {
+            val header = "abstract class A : Screen.SuspendActions, Closing"
+            assertFixes(
+                header,
+                """
+                    override fun onClose() = Unit
+                    fun start() = Unit
+                    // region Screen.SuspendActions
+                    override suspend fun refresh() = Unit
+                    // endregion
+                """,
+                "move `onClose()` into a new `// region Closing`, directly below the region `Screen.SuspendActions`",
+            )
+            assertFixes(
+                header,
+                """
+                    // region Closing
+                    override fun onClose() = Unit
+                    // endregion
+                    override suspend fun refresh() = Unit
+                """,
+                "move `refresh()` into a new `// region Screen.SuspendActions`, directly above the region `Closing`",
+            )
+        }
+
+        @Test
+        fun `a generic region with functions of the class can't replace the region of an interface`() {
+            assertFixes(
+                "class A : Closing",
+                """
+                    // region Work
+                    fun start() = Unit
+                    override fun onClose() = close()
+                    private fun close() = Unit
+                    // endregion
+                """,
+                "move `onClose()` and `close()` into a new `// region Closing`, directly below the region `Work`",
+            )
+        }
+
+        @Test
+        fun `names what has to leave the region it goes next to`() {
+            assertFixes(
+                "class A : Closing",
+                """
+                    override fun onClose() = Unit
+                    // region Cache
+                    private val cache = 1
+                    private fun clear() = cache
+                    // endregion
+                """,
+                "move `onClose()` into a new `// region Closing`, directly above the region `Cache`, " +
+                    "and move `cache` out of the region `Cache`, to the other side of the new region",
+            )
+        }
+
+        @Test
+        fun `puts the first region of an enum below its entries`() {
+            assertFixes(
+                "enum class A : Screen.Actions",
+                """
+                    ONE;
+                    override fun onSearch(query: String) = Unit
+                    override fun onOpen() = Unit
+                    override fun onClose() = Unit
+                """,
+                "move `onOpen()`, `onSearch()` and `onClose()` into a new `// region Screen.Actions`, directly below the enum entries",
+            )
+        }
+
+        @Test
+        fun `an ordinary interface with one method needs a region, whatever the names are`() {
+            val code = """
+                interface UseCase { fun execute() }
+                class DeleteUseCase : UseCase { override fun execute() = Unit }
+                object Tool : Runnable { override fun run() = Unit }
+            """
+
+            assertThat(messages(code).map { it.substringBefore(". Why") }).containsExactly(
+                "`execute()` implements `UseCase` in `DeleteUseCase` outside a region of that interface",
+                "`run()` implements `Runnable` in `Tool` outside a region of that interface",
+            )
+        }
+
+        @Test
+        fun `needs no region for properties, inherited defaults, delegation and superclass overrides`() {
+            assertClean(
+                "class A(d: Closing, override val title: String) : Base(), Named, Closing by d",
+                """
+                    val x = 1
+                    override fun onStart() = Unit
+                    override fun toString() = ""
+                    override fun onCreate() = Unit
+                """,
+            )
+            assertClean(
+                "class B : Named",
+                """
+                // region Named
+                override val title = ""
+                // endregion
+                fun load() = 1
+            """,
+            )
+            assertThat(messages("interface D { fun a() = Unit }\nclass E : D { fun b() = 1 }")).isEmpty()
+        }
+
+        @Test
+        fun `an overridden delegated function counts`() {
+            assertFixes("class A(d: Closing) : Closing by d", "override fun onClose() = Unit", ONE_CLOSE)
+        }
+
+        @Test
+        fun `a shared function belongs to the first interface, and the second needs no region`() {
+            assertClean(
+                "abstract class A : Closing, Screen.Actions",
+                """
+                    // region Closing
+                    override fun onClose() = Unit
+                    // endregion
+                """,
+            )
+            val wrong = """
+                // region Screen.Actions
+                override fun onOpen() = Unit
+                override fun onClose() = Unit
+                // endregion
+            """
+            assertFixes(
+                "abstract class A : Closing, Screen.Actions",
+                wrong,
+                "move `onClose()` into a new `// region Closing`, directly above the region `Screen.Actions`",
+            )
+        }
+
+        @Test
+        fun `resolves import aliases, type aliases and generics, and overloads by symbol`() {
+            val library = "package lib\ninterface Box<T> { interface Sink<T> { fun put(value: T); fun put(value: T, times: Int) } }"
+            val code = """
+                import lib.Box as B
+                typealias Texts = B.Sink<List<kotlin.String>>
+                class A : Texts {
+                    fun put() = 1
+                    // region Box.Sink
+                    override fun put(value: List<String>) = Unit
+                    override fun put(value: List<String>, times: Int) = Unit
+                    // endregion
+                }
+                class C : Texts {
+                    // region Texts
+                    override fun put(value: List<String>) = Unit
+                    // endregion
+                    override fun put(value: List<String>, times: Int) = Unit
+                }
+            """
+
+            assertThat(fixes(code, library)).containsExactly(
+                "write `// region Box.Sink`",
+                "move `put(List<String>, Int)` to the end of the region `Texts`",
+            )
+        }
+
+        @Test
+        fun `checks nested classes, objects and companions, and skips interfaces, expect, local and anonymous types`() {
+            val code = """
+                $contracts
+                interface Child : Closing { override fun onClose() = Unit }
+                class Outer {
+                    val anonymous = object : Closing { override fun onClose() = Unit }
+                    fun f() { class Local : Closing { override fun onClose() = Unit } }
+                    class Inner : Closing { override fun onClose() = Unit }
+                    companion object : Closing { override fun onClose() = Unit }
+                }
+                enum class E : Closing { ONE { override fun onClose() = Unit }; override fun onClose() = Unit }
+            """
+
+            assertThat(messages(code).map { it.substringAfter("in ").substringBefore(" outside") })
+                .containsExactly("`Inner`", "the companion object of `Outer`", "`E`")
+        }
+
+        @Test
+        fun `skips expect classes and checks the actual one and what is nested in it`() {
+            val code = """
+                interface Closing { fun onClose() }
+                expect class Store : Closing { override fun onClose(); class Nested : Closing { override fun onClose() } }
+                actual class Store : Closing {
+                    actual override fun onClose() = Unit
+                    actual class Nested : Closing { actual override fun onClose() = Unit }
+                }
+            """
+
+            assertThat(untyped(code).map { it.entity.location.source.line }).containsExactly(4, 5)
+        }
+    }
+
+    @Nested
+    inner class Labels {
+
+        @Test
+        fun `a wrong label is one finding, also when the closing marker repeats it`() {
+            val message = "The region `Search` holds the implementation of `Closing` in `A`, but its name does not say so."
+            val code = """
+                $contracts
+                class A : Closing {
+                // region Search
+                override fun onClose() = Unit
+                // endregion Search
+                }
+            """
+
+            assertThat(messages(code)).singleElement().asString().startsWith(message)
+                .endsWith("Fix: write `// region Closing` and `// endregion Closing`.")
+        }
+
+        @Test
+        fun `says where the region goes when the new label puts it in another section`() {
+            assertFixes(
+                "class A : Closing",
+                """
+                    // region Search
+                    override fun onClose() = Unit
+                    // endregion
+                    fun load() = 1
+                """,
+                "write `// region Closing`, and move the region directly below `load()`",
+            )
+        }
+
+        @Test
+        fun `two regions with swapped labels are two findings`() {
+            val body = """
+                // region Closing
+                override suspend fun refresh() = Unit
+                // endregion
+                // region Screen.SuspendActions
+                override fun onClose() = Unit
+                // endregion
+            """
+
+            assertThat(
+                fixes(
+                    """
+                $contracts
+                class A : Screen.SuspendActions, Closing {
+                $body
+                }
+            """,
+                ),
+            )
+                .containsExactly("write `// region Screen.SuspendActions`", "write `// region Closing`")
+        }
+
+        @Test
+        fun `an ambiguous label asks for the full name, which is accepted`() {
+            val one = "package one\ninterface Listener { fun onOne() }"
+            val two = "package two\ninterface Listener { fun onTwo() }"
+            fun code(first: String, second: String) = """
+                class A : one.Listener, two.Listener {
+                    // region $first
+                    override fun onOne() = Unit
+                    // endregion
+                    // region $second
+                    override fun onTwo() = Unit
+                    // endregion
+                }
+            """
+
+            assertThat(messages(code("one.Listener", "two.Listener"), one, two)).isEmpty()
+            assertThat(messages(code("Listener", "two.Listener"), one, two)).singleElement().asString()
+                .startsWith("The region `Listener` in `A` fits `one.Listener` and `two.Listener`.")
+                .endsWith("Fix: write `// region one.Listener`.")
+            assertThat(fixes(code("Listener", "Listener"), one, two))
+                .containsExactly("write `// region one.Listener`", "write `// region two.Listener`")
+            val signatures = findings(code("Listener", "Listener"), one, two).map { it.entity.signature }
+            assertThat(signatures).doesNotHaveDuplicates()
+        }
+
+        @Test
+        fun `a full name is accepted without a collision too`() {
+            val library = "package lib\ninterface Closing { fun onClose() }"
+            val code = """
+                class A : lib.Closing {
+                // region lib.Closing
+                override fun onClose() = Unit
+                // endregion
+                }
+            """
+
+            assertThat(messages(code, library)).isEmpty()
+        }
+
+        @Test
+        fun `a region with the name of an interface and only own functions has the wrong name`() {
+            val code = """
+                $contracts
+                abstract class A : Closing {
+                // region Closing
+                fun start() = 1
+                // endregion
+                }
+            """
+
+            assertThat(messages(code)).singleElement().asString()
+                .startsWith("The region `Closing` in `A` holds none of the functions of that interface.")
+                .endsWith("Fix: name the region after what its functions do.")
+        }
+    }
+
+    @Nested
+    inner class Ownership {
+
+        @Test
+        fun `reports an override outside its region, with its place in the order of the interface`() {
+            assertFixes(
+                "class A : Screen.Actions",
+                """
+                    override fun onSearch(query: String) = Unit
+                    // region Screen.Actions
+                    override fun onOpen() = open()
+                    private fun open() = Unit
+                    override fun onClose() = Unit
+                    // endregion
+                """,
+                "move `onSearch()` into the region `Screen.Actions`, directly below `open()`",
+            )
+        }
+
+        @Test
+        fun `reports an override in the region of another interface, with its helper`() {
+            val body = """
+                // region Screen.SuspendActions
+                override suspend fun refresh() = Unit
+                override fun onClose() = close()
+                private fun close() = Unit
+                // endregion
+                // region Screen.Actions
+                override fun onOpen() = Unit
+                // endregion
+            """
+            assertFixes(
+                "abstract class A : Screen.SuspendActions, Screen.Actions",
+                body,
+                "move `onClose()` and `close()` to the end of the region `Screen.Actions`",
+            )
+        }
+
+        @Test
+        fun `reports functions that the interface does not declare, and allows private helpers`() {
+            val body = """
+                fun load() = 1
+                // region Closing
+                override fun onClose() = close()
+                private fun close() = Unit
+                fun start() = 1
+                internal fun sync() = 1
+                override fun onStart() = Unit
+                // endregion
+                private fun help() = 1
+            """
+
+            assertThat(
+                fixes(
+                    """
+                $contracts
+                class A : Base(), Closing {
+                $body
+                }
+            """,
+                ),
+            ).containsExactly(
+                "move `start()` out of the region `Closing`, directly below `load()`",
+                "move `sync()` out of the region `Closing`, directly below the region `Closing`",
+                "move `onStart()` out of the region `Closing`, directly below `load()`",
+            )
+        }
+
+        @Test
+        fun `sends a function that leaves to its overloads`() {
+            assertFixes(
+                "class A : Closing",
+                """
+                    fun load() = 1
+                    fun save() = 1
+                    // region Closing
+                    override fun onClose() = Unit
+                    fun load(page: Int) = page
+                    // endregion
+                """,
+                "move `load(Int)` out of the region `Closing`, directly below `load()`",
+            )
+        }
+
+        @Test
+        fun `reports a second region of an interface once`() {
+            assertFixes(
+                "abstract class A : Screen.Actions",
+                """
+                    // region Screen.Actions
+                    override fun onSearch(query: String) = Unit
+                    // endregion
+                    // region Screen.Actions
+                    override fun onClose() = close()
+                    private fun close() = Unit
+                    // endregion
+                """,
+                "move `onClose()` and `close()` to the end of the region `Screen.Actions` that starts with `onSearch()`, " +
+                    "and delete the region `Screen.Actions` that starts with `onClose()`, which is then empty",
+            )
+            assertFixes(
+                "abstract class A : Screen.Actions",
+                """
+                    // region Screen.Actions
+                    override fun onSearch(query: String) = Unit
+                    // endregion
+                    // region Screen.Actions
+                    override fun onOpen() = Unit
+                    // endregion
+                """,
+                "move `onOpen()` into the region `Screen.Actions` that starts with `onSearch()`, in the order of the interface, " +
+                    "and delete the region `Screen.Actions` that starts with `onOpen()`, which is then empty",
+            )
+        }
+
+        @Test
+        fun `a feature region beside the region of its interface goes into it`() {
+            assertFixes(
+                "abstract class A : Screen.Actions",
+                """
+                    // region Screen.Actions
+                    override fun onOpen() = Unit
+                    // endregion
+                    // region Search
+                    override fun onSearch(query: String) = Unit
+                    // endregion
+                """,
+                "move the region `Search` to the end of the region `Screen.Actions`",
+            )
+        }
+
+        @Test
+        fun `reports the functions that break the order of the interface`() {
+            assertFixes(
+                "class A : Screen.Actions",
+                """
+                    // region Screen.Actions
+                    override fun onOpen() = Unit
+                    override fun onClose() = close()
+                    private fun close() = Unit
+                    override fun onSearch(query: String) = Unit
+                    // endregion
+                """,
+                "move `onClose()` and `close()` directly below `onSearch()`",
+            )
+        }
+
+        @Test
+        fun `does not judge the order of an interface without its source, or of functions from its parent`() {
+            val library = "package lib\ninterface Two { fun a(); fun b() }"
+            val code = """
+                interface P { fun p() }
+                interface C : P { fun c() }
+                class A : C, Comparator<Int> {
+                    // region C
+                    override fun p() = Unit
+                    override fun c() = Unit
+                    // endregion
+                    // region Comparator
+                    override fun compare(a: Int, b: Int) = 0
+                    // endregion
+                }
+            """
+
+            assertThat(messages(code, library)).isEmpty()
+        }
+    }
+
+    @Nested
+    inner class Structure {
+
+        @Test
+        fun `reports the region that breaks the order of the header`() {
+            assertFixes(
+                "abstract class A : Screen.Actions, Screen.SuspendActions, Closing",
+                """
+                    // region Screen.SuspendActions
+                    override suspend fun refresh() = Unit
+                    // endregion
+                    // region Screen.Actions
+                    override fun onOpen() = Unit
+                    // endregion
+                """,
+                "move the region `Screen.SuspendActions` directly below the region `Screen.Actions`",
+            )
+        }
+
+        @Test
+        fun `an interface region inside a feature region moves out`() {
+            assertFixes(
+                "class A : Closing",
+                """
+                    // region Work
+                    fun load() = 1
+                    // region Closing
+                    override fun onClose() = Unit
+                    // endregion
+                    // endregion
+                    private fun help() = 1
+                """,
+                "move the region `Closing` out of the region `Work`, directly below the region `Work`",
+            )
+            assertFixes(
+                "class A : Closing",
+                """
+                    // region Work
+                    // region Closing
+                    override fun onClose() = Unit
+                    // endregion
+                    // endregion
+                    fun load() = 1
+                """,
+                "move the region `Closing` out of the region `Work`, directly below `load()`, " +
+                    "and delete the region `Work`, which is then empty",
+            )
+        }
+
+        @Test
+        fun `allows one level of feature groups inside an interface region`() {
+            val header = "abstract class A : Screen.Actions"
+            assertClean(
+                header,
+                """
+                    // region Screen.Actions
+                    // region Close
+                    override fun onClose() = Unit
+                    // endregion
+                    // region Open
+                    override fun onOpen() = Unit
+                    // endregion
+                    // endregion
+                """,
+            )
+            assertFixes(
+                header,
+                """
+                    // region Screen.Actions
+                    // region Open
+                    override fun onOpen() = Unit
+                    // region Search
+                    override fun onSearch(query: String) = Unit
+                    // endregion
+                    // endregion
+                    // endregion
+                """,
+                "delete the markers of the region `Search`",
+            )
+        }
+
+        @Test
+        fun `an interface region inside one with the same name loses its markers`() {
+            assertFixes(
+                "abstract class A : Closing",
+                """
+                    // region Closing
+                    // region Closing
+                    override fun onClose() = Unit
+                    // endregion
+                    // endregion
+                """,
+                "delete the markers of the inner one",
+            )
+        }
+
+        @Test
+        fun `says to sort the functions when a group without its markers breaks the order of the interface`() {
+            assertFixes(
+                "abstract class A : Screen.Actions",
+                """
+                    // region Screen.Actions
+                    override fun onClose() = Unit
+                    // region Screen.Actions
+                    override fun onOpen() = Unit
+                    // endregion
+                    // endregion
+                """,
+                "delete the markers of the inner one, and put the functions of the region `Screen.Actions` that starts with `onClose()` " +
+                    "in the order of the interface",
+            )
+        }
+
+        @Test
+        fun `leaves malformed markers and the functions around them to the other rule`() {
+            val bodies = listOf(
+                "// region Closing\noverride fun onClose() = Unit",
+                "override fun onClose() = Unit\n// endregion",
+                """
+                    // region
+                    override fun onClose() = Unit
+                    // endregion
+                """,
+                """
+                    // region Closing
+                    // endregion
+                    override fun onClose() = Unit
+                """,
+                """
+                    // region Closing
+                    override fun onClose() = Unit
+                    // endregion Other
+                """,
+            )
+
+            bodies.forEach {
+                assertThat(
+                    messages(
+                        """
+                $contracts
+                class A : Closing {
+                $it
+                }
+            """,
+                    ),
+                ).describedAs(it).isEmpty()
+            }
+        }
+    }
+
+    @Nested
+    inner class UseCases {
+
+        private val import = "import com.example.core.usecase.UseCase\n$contracts"
+
+        @Test
+        fun `a single use case interface needs no region, with or without helpers and a superclass`() {
+            val code = """
+                $import
+                class A : UseCase<Int, Int> { override suspend fun execute(args: Int) = args }
+                class B : Base(), UseCase<Int, Int> {
+                    // region Work
+                    override suspend fun execute(args: Int) = help()
+                    private fun help() = 1
+                    // endregion
+                    data class Args(val id: Int)
+                }
+            """
+
+            assertThat(messages(code, useCase)).isEmpty()
+        }
+
+        @Test
+        fun `a second interface brings the general rule back`() {
+            val code = """
+                $import
+                class A : UseCase<Int, Int>, Closing {
+                    override suspend fun execute(args: Int) = args
+                    override fun onClose() = Unit
+                }
+            """
+
+            assertThat(messages(code, useCase)).hasSize(2)
+        }
+
+        @Test
+        fun `a voluntary region is checked as usual`() {
+            fun code(extra: String) = """
+                $import
+                class A : UseCase<Int, Int> {
+                    // region UseCase
+                    override suspend fun execute(args: Int) = args
+                    $extra
+                    // endregion
+                }
+            """
+
+            assertThat(messages(code("private fun help() = 1"), useCase)).isEmpty()
+            assertThat(fixes(code("fun other() = 1"), useCase))
+                .containsExactly("move `other()` out of the region `UseCase`, directly above the region `UseCase`")
+        }
+
+        @Test
+        fun `an unresolved supertype that may be a superclass keeps the exception open`() {
+            val code = """
+                package com.example.core.usecase
+                import lib.Base
+                interface UseCase { fun execute() }
+                class A : UseCase, Base {
+                    constructor() : super()
+                    override fun execute() = Unit
+                }
+            """
+
+            assertThat(untyped(code)).isEmpty()
+        }
+    }
+
+    @Nested
+    inner class PartialTypes {
+
+        @Test
+        fun `skips an override that an unresolved type may declare, and checks the rest`() {
+            val code = """
+                import lib.Remote
+                interface Local { fun local(); fun other() }
+                class A : Local, Remote {
+                    override fun local() = Unit
+                    override fun remote() = Unit
+                }
+                class B : Remote, Local {
+                    override fun local() = Unit
+                    override fun remote() = Unit
+                }
+            """
+
+            assertThat(untyped(code)).singleElement().satisfies({
+                assertThat(it.message).startsWith("`local()` implements `Local` in `A`")
+            })
+        }
+
+        @Test
+        fun `checks the structure of regions without types`() {
+            val code = """
+                import lib.*
+                class A : One, Two {
+                    // region Two
+                    override fun two() = Unit
+                    // endregion
+                    // region One
+                    override fun one() = Unit
+                    fun own() = 1
+                    // endregion
+                }
+                class B : One {
+                    // region Work
+                    // region One
+                    override fun one() = Unit
+                    // endregion
+                    // endregion
+                }
+                class C : One { override fun one() = Unit }
+            """
+
+            assertThat(untyped(code).map { it.message.substringAfter("Fix: ") }).containsExactly(
+                "move the region `Two` directly below the region `One`.",
+                "move `own()` out of the region `One`, directly above the region `Two`.",
+                "move the region `One` out of the region `Work`, to the top of the class, " +
+                    "and delete the region `Work`, which is then empty.",
+            )
+        }
+
+        @Test
+        fun `does not guess from a region that may name an unresolved interface`() {
+            val code = """
+                import lib.Screen as S
+                interface Local { fun local() }
+                class A : Local, S {
+                    // region Screen
+                    override fun remote() = Unit
+                    // endregion
+                    // region Local
+                    override fun local() = Unit
+                    // endregion
+                }
+                class B : one.Listener, two.Listener {
+                    // region Listener
+                    override fun onOne() = Unit
+                    // endregion
+                }
+            """
+
+            assertThat(untyped(code)).isEmpty()
+        }
+    }
+
+    @Nested
+    inner class Identities {
+
+        @Test
+        fun `an unrelated edit, KDoc and annotations change no identity`() {
+            val before = """
+                $contracts
+                abstract class A : Screen.Actions, Closing {
+                    override fun onOpen() = Unit
+                    override fun onClose() = Unit
+                }
+            """
+            val after = """
+                $contracts
+                // a comment
+                abstract class A : Screen.Actions, Closing {
+                    private val state = 1
+                    /** Opens it. */
+                    @Suppress("unused") // reason
+                    override fun onOpen() = println("changed")
+                    fun other() = 1
+                    override fun onSearch(query: String) = Unit
+                    override fun onClose() = Unit
+                }
+            """
+
+            assertThat(identities(before)).containsExactly("A\$missing region for Screen.Actions").isEqualTo(identities(after))
+        }
+
+        @Test
+        fun `equal classes in two packages have two identities`() {
+            fun code(name: String) = """
+                package $name
+                interface C { fun c() }
+                class A : C { override fun c() = Unit }
+            """
+
+            assertThat(identities(code("one")) + identities(code("two"))).doesNotHaveDuplicates().hasSize(2)
+        }
+
+        @Test
+        fun `two problems in one class have two identities`() {
+            val code = """
+                $contracts
+                class A : Closing {
+                    // region Closing
+                    override fun onClose() = Unit
+                    fun load() = 1
+                    fun load(page: Int) = page
+                    // endregion
+                }
+            """
+
+            assertThat(identities(code)).containsExactly("A\$foreign load()", "A\$foreign load(Int)")
+        }
+
+        private fun identities(code: String) = findings(code).map { it.entity.signature }
+    }
+
+    private fun assertClean(header: String, body: String) {
+        val code = """
+            $contracts
+            $header {
+            ${body.trimIndent()}
+            }
+        """
+        assertThat(messages(code)).isEmpty()
+        assertThat(otherFindings(code)).isEmpty()
+    }
+
+    /** One finding with this [fix]. That the fix works is up to [InterfaceRegionFixTest]. */
+    private fun assertFixes(header: String, body: String, fix: String) {
+        val code = """
+            $contracts
+            $header {
+            ${body.trimIndent()}
+            }
+        """
+        assertThat(fixes(code)).containsExactly(fix)
+    }
+
+    private fun fixes(code: String, vararg dependencies: String) =
+        messages(code, *dependencies).map { it.substringAfter("Fix: ").removeSuffix(".") }
+
+    private fun messages(code: String, vararg dependencies: String) = findings(code, *dependencies).map { it.message }
+
+    private fun findings(code: String, vararg dependencies: String): List<Finding> =
+        withTypes(code, *dependencies) { InterfaceImplementationRegion().visitFile(it, LanguageVersionSettingsImpl.DEFAULT) }
+
+    private fun otherFindings(code: String) =
+        withTypes(code) { ClassMemberOrder().visitFile(it, LanguageVersionSettingsImpl.DEFAULT) }.map { it.message }
+
+    private fun untyped(code: String): List<Finding> =
+        withoutClasspath(code) { InterfaceImplementationRegion().visitFile(it, LanguageVersionSettingsImpl.DEFAULT) }
+
+    private companion object {
+        const val MISSING_WHY = "Why: a reader finds the implementation of an interface by the name of its region."
+        const val LINE_OF_BODY = 11
+        const val ONE_CLOSE = "put `// region Closing` above `onClose()` and `// endregion` below it"
+    }
+}

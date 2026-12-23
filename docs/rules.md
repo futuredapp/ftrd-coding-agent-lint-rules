@@ -29,6 +29,7 @@ Konsist has no rules of its own; every Konsist rule here is a Futured one.
 | [`ReturnCount`](../detekt-rules/src/main/kotlin/app/futured/lint/detekt/ReturnCount.kt) | A function has at most 2 `return`s. A `?: return` and an `if` without `else` that ends in a `return` don't count when they are directly in the function body or directly in a loop there. Labelled returns inside a lambda don't count either. A changed copy of detekt's `style` › `ReturnCount`, which the team config switches off |
 | [`DecisionComplexMethod`](../detekt-rules/src/main/kotlin/app/futured/lint/detekt/DecisionComplexMethod.kt) | A function has a complexity of at most 14, see [detekt overrides](../README.md#detekt) to change the limit. It replaces detekt's `CyclomaticComplexMethod`, which is off: a `when` table with plain arms costs 1, not 1 per arm, and `?: return` guards, jumps and plain scope functions are free. The KDoc lists every counted point |
 | [`ClassMemberOrder`](../detekt-rules/src/main/kotlin/app/futured/lint/detekt/ClassMemberOrder.kt) | The members of a class, interface or named object have one order, see [below](#classmemberorder) |
+| [`InterfaceImplementationRegion`](../detekt-rules/src/main/kotlin/app/futured/lint/detekt/InterfaceImplementationRegion.kt) | The functions that a class implements stand in one named region for each interface, see [below](#interfaceimplementationregion) |
 | `ForbiddenComment`, set in the team config | Every TODO and FIXME names its Jira ticket |
 
 #### `ClassMemberOrder`
@@ -65,9 +66,91 @@ private fun compact(code: String) = code.replace("-", "")
 - Properties and `init` blocks run from top to bottom, so a function between them moves, not the property.
 - A class whose only interface is a use case contract needs no region. Its `execute`, or `build` in Arkitekt, is the first function.
   The contracts are in `futured` › `useCaseContracts`, see [detekt overrides](../README.md#detekt).
-- An override of a superclass function counts by its visibility. An override of an interface function outside a region of that interface is not checked.
+- An override of a superclass function counts by its visibility. `InterfaceImplementationRegion` checks an override of an interface function outside a region of that interface.
 - Code that only iOS compiles has no type resolution. There the rule skips overrides whose origin it can't see, and checks the rest.
 - Test source sets such as `src/commonTest`, generated code, scripts and the `_template` scaffolds are not checked.
+
+#### `InterfaceImplementationRegion`
+
+A class or named object puts the functions it implements into one region for each interface in its header.
+The regions follow the class's own public functions, in the order of the header:
+
+```kotlin
+class ExampleComponent : ExampleScreen.Actions, ExampleScreen.SuspendActions {
+    fun start() = Unit
+
+    // region ExampleScreen.Actions
+    override fun onSearch(query: String) = search(query.trim())
+    private fun search(query: String) = Unit
+    // endregion
+
+    // region ExampleScreen.SuspendActions
+    override suspend fun refresh() = Unit
+    // endregion
+}
+```
+
+This fails, because nothing says which interface each function implements:
+
+```kotlin
+class ExampleComponent : ExampleScreen.Actions, ExampleScreen.SuspendActions {
+    override fun onSearch(query: String) = Unit
+    override suspend fun refresh() = Unit
+}
+```
+
+The name:
+
+- The region has the resolved name of the interface with its enclosing types, without the package and type arguments.
+- The full name works too. It is needed where the class implements two interfaces with the same short name.
+
+The content:
+
+- A region holds the overrides of its interface, in the order the interface has them, and private helpers.
+- A function that several interfaces declare belongs to the first of them in the header.
+- Named feature groups may stand inside the region, one level deep.
+- An interface region stands directly in the class body, not in a feature region.
+
+What needs no region:
+
+- An interface without an overridden function: only properties, inherited defaults or a delegate.
+- An override that only a superclass declares. It counts by its visibility.
+- Interfaces and expect declarations. The actual class needs its regions.
+
+**The exception for use cases.**
+A class whose only interface is a use case contract needs no region, with or without private helpers:
+
+```kotlin
+class SearchUseCase : UseCase<SearchUseCase.Args, List<Result>> {
+    override suspend fun execute(args: Args) = load(args.query)
+    private fun load(query: String) = emptyList<Result>()
+
+    data class Args(val query: String)
+}
+```
+
+- `ClassMemberOrder` then wants `execute`, or `build` in Arkitekt, to be the first function.
+- A second interface ends the exception, and so does a region for the contract: the rule checks it as usual.
+- A class name that ends with `UseCase` or a function named `execute` is not enough. This fails:
+
+```kotlin
+interface Runner { fun execute() }
+
+class SyncUseCase : Runner {
+    override fun execute() = Unit
+}
+```
+
+- The contracts are in `futured` › `useCaseContracts`, see [detekt overrides](../README.md#detekt).
+
+What the rule can't check:
+
+- Code that only iOS compiles has no type resolution.
+  There the rule skips overrides whose interface it can't see, and still checks the order, nesting and duplicates of the regions.
+  detekt can't show such a gap in the report without a finding, so a clean report of `iosMain` does not mean that every region is there.
+- The order of overrides, when the interface comes from another module.
+- `ClassMemberOrder` reports malformed markers. This rule stays silent about the functions around them.
+- Test source sets, generated code, scripts and the `_template` scaffolds are not checked.
 
 ### Konsist
 
