@@ -29,6 +29,7 @@ Konsist has no rules of its own; every Konsist rule here is a Futured one.
 | [`ReturnCount`](../detekt-rules/src/main/kotlin/app/futured/lint/detekt/ReturnCount.kt) | A function has at most 2 `return`s. A `?: return` and an `if` without `else` that ends in a `return` don't count when they are directly in the function body or directly in a loop there. Labelled returns inside a lambda don't count either. A changed copy of detekt's `style` › `ReturnCount`, which the team config switches off |
 | [`DecisionComplexMethod`](../detekt-rules/src/main/kotlin/app/futured/lint/detekt/DecisionComplexMethod.kt) | A function has a complexity of at most 14, see [detekt overrides](../README.md#detekt) to change the limit. It replaces detekt's `CyclomaticComplexMethod`, which is off: a `when` table with plain arms costs 1, not 1 per arm, and `?: return` guards, jumps and plain scope functions are free. The KDoc lists every counted point |
 | [`ClassMemberOrder`](../detekt-rules/src/main/kotlin/app/futured/lint/detekt/ClassMemberOrder.kt) | The members of a class, interface or named object have one order, see [below](#classmemberorder) |
+| [`FileDeclarationOrder`](../detekt-rules/src/main/kotlin/app/futured/lint/detekt/FileDeclarationOrder.kt) | The declarations of a file have one order, and a file with several types is named after its main one, see [below](#filedeclarationorder) |
 | `ForbiddenComment`, set in the team config | Every TODO and FIXME names its Jira ticket |
 
 #### `ClassMemberOrder`
@@ -68,6 +69,40 @@ private fun compact(code: String) = code.replace("-", "")
 - An override of a superclass function counts by its visibility. An override of an interface function outside a region of that interface is not checked.
 - Code that only iOS compiles has no type resolution. There the rule skips overrides whose origin it can't see, and checks the rest.
 - Test source sets such as `src/commonTest`, generated code, scripts and the `_template` scaffolds are not checked.
+
+#### `FileDeclarationOrder`
+
+The order at the top level of a file, where empty sections are skipped:
+
+1. The main declaration, which the file is named after
+2. The implementation, when the main declaration is an interface
+3. Related types, such as arguments, results and states
+4. Error templates, the types with `@IncludeErrors`
+5. Public functions and extensions
+6. Internal functions
+7. Private functions
+8. Compose previews and their providers, whatever their visibility
+
+What is the main declaration:
+
+| The file has | Main declaration |
+| --- | --- |
+| A type or a composable with the name of the file | That one. `Catalog.kt` starts with `Catalog`, then `DefaultCatalog` |
+| One interface and its implementation | The interface, also in a file named `DefaultCatalog.kt`, which the rule reports |
+| One regular class, and models that its signatures use | The class, also in a file named `SearchResult.kt`, which the rule reports |
+| One use case, and types that its signatures use | The use case |
+| Several equal types, or only functions | None. Any descriptive name is fine |
+
+- The rule checks a file name only when several types are visible and one is clearly the main one. The other names belong to ktlint's `standard:filename`.
+  A platform suffix does not count: `Search.android.kt` fits `Search`.
+- A rename is never automatic. When the file has top-level functions or properties, it also changes the Swift entry point, so check the Swift callers first.
+- Named regions work as in [`ClassMemberOrder`](#classmemberorder): one may keep private helpers next to their operations, and counts as one block.
+  It moves no preview ahead of production code, and no supporting type ahead of its owner.
+- Overloads with the same receiver type and name stand together.
+- Top-level properties and type aliases may stand anywhere, because moving a property can change the initialization.
+- When a type and a composable are both visible and neither has the name of the file, the rule does not say which one comes first.
+- Code that only iOS compiles has no type resolution. There the rule skips functions and classes whose annotations or supertypes it can't see, and checks the rest.
+- It skips the same files as `ClassMemberOrder`.
 
 ### Konsist
 

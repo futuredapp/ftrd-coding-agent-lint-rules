@@ -1,0 +1,749 @@
+package app.futured.lint.detekt
+
+import app.futured.lint.detekt.layout.withTypes
+import app.futured.lint.detekt.layout.withoutClasspath
+import dev.detekt.api.Finding
+import dev.detekt.test.utils.KotlinAnalysisApiEngine
+import org.assertj.core.api.Assertions.assertThat
+import org.jetbrains.kotlin.config.LanguageVersionSettingsImpl
+import org.jetbrains.kotlin.psi.KtFile
+import org.junit.jupiter.api.Nested
+import org.junit.jupiter.api.Test
+
+class FileDeclarationOrderTest {
+
+    private val compose = "package androidx.compose.runtime\nannotation class Composable"
+    private val preview = """
+        package androidx.compose.ui.tooling.preview
+
+        @Repeatable
+        annotation class Preview(val name: String = "")
+        @Preview("light") @Preview("dark")
+        annotation class PreviewLightDark
+        interface PreviewParameterProvider<T> { val values: Sequence<T> }
+    """
+    private val errors = """
+        package com.example.core.outcome
+
+        annotation class IncludeErrors(vararg val templates: kotlin.reflect.KClass<*>)
+    """
+    private val useCase = """
+        package com.example.core.usecase
+
+        interface UseCase<A, T> { suspend fun execute(args: A): T }
+    """
+    private val imports = """
+        import androidx.compose.runtime.Composable
+        import androidx.compose.ui.tooling.preview.Preview
+        import androidx.compose.ui.tooling.preview.PreviewLightDark
+        import androidx.compose.ui.tooling.preview.PreviewParameterProvider
+        import com.example.core.outcome.IncludeErrors
+        import com.example.core.usecase.UseCase
+    """
+
+    @Nested
+    inner class Order {
+
+        @Test
+        fun `allows the full order`() {
+            val code = """
+                @file:Suppress("unused")
+
+                package com.example
+
+                $imports
+
+                private const val LIMIT = 3
+                val shared = LIMIT
+
+                interface Catalog { fun find(args: CatalogArgs): CatalogResult }
+
+                internal class DefaultCatalog : Catalog {
+                    override fun find(args: CatalogArgs) = CatalogResult(args.id)
+                }
+
+                data class CatalogArgs(val id: String)
+                data class CatalogResult(val id: String)
+                private class Cache
+
+                @IncludeErrors
+                internal sealed interface CatalogErrorTemplate
+
+                fun Catalog.first() = find(CatalogArgs("1"))
+                fun Catalog.first(id: String) = find(CatalogArgs(id))
+                internal fun Catalog.second() = find(CatalogArgs("2"))
+                private fun helper() = Cache()
+
+                private class CatalogProvider : PreviewParameterProvider<Int> { override val values = sequenceOf(1) }
+
+                @Preview
+                @Composable
+                fun CatalogPreview() = Unit
+            """
+            assertThat(messages(code, "Catalog.kt")).isEmpty()
+        }
+
+        @Test
+        fun `reports a supporting data class above the class, with the whole message`() {
+            val code = """
+                data class SearchArgs(val query: String)
+                class Search { fun find(args: SearchArgs) = SearchResult(args.query) }
+                data class SearchResult(val text: String)
+            """
+            assertThat(messages(code, "Search.kt")).containsExactly(
+                "`SearchArgs`, a supporting type, stands above `Search`, the main declaration, in `Search.kt`. " +
+                    "Why: a reader opens a file for its main declaration and reads down to the details, " +
+                    "so what stands out of this order hides what the file is for. " +
+                    "Fix: move `SearchArgs` below `Search`.",
+            )
+        }
+
+        @Test
+        fun `leads with the contract, then the implementation, then the models`() {
+            assertMoves(
+                "class DefaultCatalog : Catalog\ninterface Catalog",
+                "Catalog.kt",
+                "`DefaultCatalog` below `Catalog`",
+            )
+            assertMoves(
+                "interface Catalog\ndata class Item(val id: Int)\nclass DefaultCatalog : Catalog { fun a() = Item(1) }",
+                "Catalog.kt",
+                "`Item` below `DefaultCatalog`",
+            )
+        }
+
+        @Test
+        fun `keeps an abstract base next to the implementation, and models of a sealed type with the related types`() {
+            val base = "interface Catalog\nabstract class BaseCatalog : Catalog\nclass DefaultCatalog : BaseCatalog()"
+            assertThat(messages(base, "Catalog.kt")).isEmpty()
+            val sealed = """
+                sealed interface Result
+                data class Page(val x: Int)
+                data class Ok(val page: Page) : Result
+                data object No : Result
+            """
+            assertThat(messages(sealed, "Result.kt")).isEmpty()
+            assertMoves("data object No : Result\nsealed interface Result", "Result.kt", "`No` below `Result`")
+        }
+
+        @Test
+        fun `a private helper type never owns the file`() {
+            assertMoves("private class Helper\nclass Search", "Search.kt", "`Helper` below `Search`")
+            assertMoves("private class Search\ndata class Page(val x: Int)", "Search.kt", "`Search` below `Page`")
+        }
+
+        @Test
+        fun `puts the type with the name of the file first among peers`() {
+            assertMoves("class Circle\nclass Shape\nclass Square", "Shape.kt", "`Circle` below `Shape`")
+            assertThat(messages("class Circle\ndata class Point(val x: Int)\nclass Square", "Shapes.kt")).isEmpty()
+        }
+
+        @Test
+        fun `orders functions and extensions by visibility after the types, and keeps overloads together`() {
+            assertMoves(
+                """
+                    private fun help() = 1
+                    fun a() = 1
+                    internal fun b() = 1
+                    fun c() = 1
+                    fun a(x: Int) = x
+                    private class Cache
+                """,
+                "StringExtensions.kt",
+                "`help()` below `a(Int)`",
+                "`b()` below `a(Int)`",
+                "`a(Int)` directly below `a()`",
+                "`Cache` above `a()`",
+            )
+            assertThat(messages("private fun help() = 1\nprivate fun other() = 1", "Helpers.kt")).isEmpty()
+        }
+
+        @Test
+        fun `compares overloads by the resolved receiver`() {
+            val code = """
+                typealias Text = String
+                fun Text.a() = 1
+                fun b() = 1
+                fun kotlin.String.a(x: Int) = x
+                fun Int.a() = 1
+            """
+            assertMoves(code, "Extensions.kt", "`kotlin.String.a(Int)` directly below `Text.a()`")
+        }
+
+        @Test
+        fun `never moves or ranks a property or a type alias`() {
+            val code = """
+                private val first = 1
+                typealias Handler = () -> Unit
+                class Search
+                private val second = first
+                const val LIMIT = 1
+                private fun help() = 1
+                val third = second
+                val Search.size get() = 1
+            """
+            assertThat(messages(code, "Search.kt")).isEmpty()
+        }
+
+        @Test
+        fun `accepts a file without declarations`() {
+            assertThat(untyped("", "Empty.kt") + untyped("package a", "Empty.kt")).isEmpty()
+        }
+
+        @Test
+        fun `comments, KDoc and annotations change nothing`() {
+            val code = """
+                /** About `Search`. */
+                // A note.
+                @Deprecated("old")
+                data class SearchArgs(val query: String)
+                // region is only a word here "// endregion"
+                // endregion
+                /** Main. */
+                class Search
+            """
+            val before = messages(code, "Search.kt").filter { "SearchArgs" in it && "stands" in it }
+            assertThat(before).singleElement().asString().endsWith("Fix: move `SearchArgs` below `Search`.")
+        }
+    }
+
+    @Nested
+    inner class Main {
+
+        @Test
+        fun `a screen composable leads, then its types, content and helpers`() {
+            val code = """
+                @Composable private fun Content() = Unit
+                internal enum class Tab { ONE }
+                @Composable fun Search() = Content()
+            """
+            assertMoves(code, "Search.kt", "`Content()` below `Search()`", "`Tab` below `Search()`", header = imports)
+            val good = """
+                @Composable internal fun Search() = Content()
+                class SearchState
+                @Composable fun rememberSearchState() = SearchState()
+                @Composable private fun Content() = Unit
+            """
+            assertThat(messages(imports + good, "Search.kt")).isEmpty()
+        }
+
+        @Test
+        fun `a region with an overload of the main composable among other functions has the place of those`() {
+            val code = """
+                @Composable fun Search() = Unit
+                // region Save
+                fun save() = 1
+                @Composable internal fun Search(query: String) = Unit
+                // endregion
+                class SearchState
+                fun load() = 1
+            """
+            assertMoves(
+                code,
+                "Search.kt",
+                "the region `Save` below `SearchState`",
+                "`Search(String)` directly below `Search()`",
+                header = imports,
+            )
+            val overloads = "@Composable fun Search() = Unit\n@Composable internal fun Search(query: String) = Unit\nclass SearchState"
+            assertThat(messages("$imports\n$overloads", "Search.kt")).isEmpty()
+        }
+
+        @Test
+        fun `keeps silent about a type and a composable when nothing says which one is the main one`() {
+            val screen = "@Composable fun SearchScreenUi() = Unit\n"
+            val state = "class SearchState\n"
+            assertThat(messages(imports + screen + state, "SearchScreen.kt")).isEmpty()
+            assertThat(messages(imports + state + screen, "SearchScreen.kt")).isEmpty()
+            val helper = "private fun help() = 1\n"
+            assertMoves(state + helper + screen, "SearchScreen.kt", "`help()` below `SearchScreenUi()`", header = imports)
+        }
+
+        @Test
+        fun `the only visible declaration is the main one also when it is a composable`() {
+            val code = "private enum class Tab { ONE }\n@Composable fun SearchScreenUi() { Tab.ONE }"
+            assertMoves(code, "SearchScreen.kt", "`Tab` below `SearchScreenUi()`", header = imports)
+            val value = "private class Impl\n@Composable fun rememberImpl(): Any = Impl()"
+            assertThat(messages(imports + value, "SearchScreen.kt")).isEmpty()
+        }
+
+        @Test
+        fun `a use case leads its arguments, results and error template`() {
+            val code = """
+                class SearchArgs(val query: String)
+                @IncludeErrors internal sealed interface SearchErrorTemplate
+                data class SearchResult(val text: String)
+                class SearchUseCase : UseCase<SearchArgs, SearchResult> {
+                    override suspend fun execute(args: SearchArgs) = SearchResult(args.query)
+                }
+            """
+            assertMoves(
+                code,
+                "SearchUseCase.kt",
+                "`SearchErrorTemplate` below `SearchResult`",
+                "`SearchUseCase` above `SearchArgs`",
+                header = imports,
+            )
+            assertThat(messages(imports + code, "Other.kt").filter { "main declaration is" in it }).singleElement()
+        }
+
+        @Test
+        fun `an implementation with the name of the file and an interface named after it have no clear lead`() {
+            val code = "class Search : SearchActions\ninterface SearchActions"
+            assertThat(messages(code, "Search.kt")).isEmpty()
+            assertThat(messages("class UserMapper { fun map() = User(1) }\ndata class User(val id: Int)", "User.kt")).isEmpty()
+        }
+
+        @Test
+        fun `recognizes relationships behind aliases and generics`() {
+            val code = """
+                class DefaultCatalog : Alias<Int>
+                interface Catalog<T>
+                typealias Alias<T> = Catalog<T>
+            """
+            assertMoves(code, "Catalog.kt", "`DefaultCatalog` below `Catalog`")
+        }
+
+        @Test
+        fun `expect and actual declarations and an actual typealias can own the file`() {
+            val expect = "expect fun platform(): String\nexpect class Search"
+            assertThat(moves(untyped(expect, "Search.kt"))).containsExactly("`platform()` below `Search`")
+            val actual = "actual fun platform() = 1\ndata class Args(val x: Int)\nactual typealias Search = String"
+            assertThat(moves(untyped(actual, "Search.ios.kt"))).containsExactly("`platform()` below `Search`", "`Args` below `Search`")
+        }
+    }
+
+    @Nested
+    inner class FileNames {
+
+        private val search = """
+            class Search { fun find(args: SearchArgs) = SearchResult(args.query) }
+            data class SearchArgs(val query: String)
+            data class SearchResult(val text: String)
+
+        """
+
+        @Test
+        fun `reports a file that has the name of none of its types`() {
+            assertThat(messages(search, "Helpers.kt")).containsExactly(
+                "`Helpers.kt` has the name of none of its types, and its main declaration is `Search`. " +
+                    "Why: the name of a file should lead a reader to its main declaration. " +
+                    "Fix: rename the file to `Search.kt`.",
+            )
+        }
+
+        @Test
+        fun `reports a file with the name of a supporting type or of the implementation`() {
+            assertThat(messages(search, "SearchResult.kt")).singleElement().asString()
+                .startsWith("`SearchResult.kt` is named after `SearchResult`, but its main declaration is `Search`.")
+            val catalog = "interface Catalog\nclass DefaultCatalog : Catalog"
+            assertThat(messages(catalog, "DefaultCatalog.kt")).singleElement().asString().endsWith("Fix: rename the file to `Catalog.kt`.")
+        }
+
+        @Test
+        fun `warns about Swift when the file has top-level functions or properties`() {
+            listOf("fun Search.go() = 1", "val limit = 1").forEach {
+                assertThat(messages(search + it, "Helpers.kt")).singleElement().asString().endsWith(
+                    "Fix: rename the file to `Search.kt` by hand, after a check of its Swift callers: " +
+                        "the rename also changes the Swift entry point of its top-level functions and properties.",
+                )
+            }
+        }
+
+        @Test
+        fun `keeps the platform suffix`() {
+            assertThat(messages(search, "Search.android.kt")).isEmpty()
+            assertThat(messages(search, "Helpers.ios.kt")).singleElement().asString().endsWith("rename the file to `Search.ios.kt`.")
+        }
+
+        @Test
+        fun `allows a descriptive name for peers, unrelated models and mixed composables`() {
+            assertThat(messages("class A\nclass B", "Letters.kt")).isEmpty()
+            assertThat(messages("class A\ndata class B(val x: Int)", "Letters.kt")).isEmpty()
+            assertThat(messages("interface Shape\nclass Circle : Shape\nclass Square : Shape", "Shapes.kt")).isEmpty()
+            assertThat(messages("abstract class Event\ndata class Click(val event: Event) : Event()", "Events.kt")).isEmpty()
+            assertThat(messages("$imports$search\n@Composable fun Ui() = Unit", "SearchParts.kt")).isEmpty()
+        }
+
+        /**
+         * From the source of ktlint 1.8.0 `FilenameRule`: with exactly one class or interface that is not private,
+         * it checks the name itself, and with more it checks only that the name is in PascalCase.
+         */
+        @Test
+        fun `leaves what ktlint reports to ktlint`() {
+            assertThat(messages("class Search", "Helpers.kt")).isEmpty()
+            assertThat(messages("interface Search\nprivate class DefaultSearch : Search", "Helpers.kt")).isEmpty()
+            assertThat(messages("class Search\nprivate data class Args(val x: Int)\nfun other() = 1", "Helpers.kt")).isEmpty()
+            assertThat(messages(search, "helpers.kt")).isEmpty()
+            assertThat(messages(search, "search_helpers.kt")).isEmpty()
+            assertThat(messages(search, "Helpers.kt")).hasSize(1)
+        }
+    }
+
+    @Nested
+    inner class Previews {
+
+        @Test
+        fun `previews and their providers come last, whatever their visibility`() {
+            val code = """
+                private class Names : PreviewParameterProvider<Int> { override val values = sequenceOf(1) }
+                @Preview @Composable fun SearchPreview() = Unit
+                @Composable fun Search() = Unit
+                @PreviewLightDark @Composable private fun DarkPreview() = Unit
+                @Composable private fun Content() = Unit
+            """
+            assertMoves(
+                code,
+                "Search.kt",
+                "`Search()` above `Names`",
+                "`Content()` above `Names`",
+                header = imports,
+            )
+        }
+
+        @Test
+        fun `recognizes a preview by its resolved annotation or supertype, not by its name`() {
+            val own = """
+                package com.example.ui
+                import androidx.compose.ui.tooling.preview.Preview as Show
+                @Show annotation class Screens
+                typealias Shots = Screens
+                annotation class Preview
+                abstract class Base<T> : androidx.compose.ui.tooling.preview.PreviewParameterProvider<T>
+            """
+            val header = "import com.example.ui.*\nimport com.example.ui.Shots as Pics\n"
+            val real = "@Pics fun one() = 1\nclass Names : Base<Int>() { override val values = sequenceOf(1) }\nfun two() = 1"
+            assertThat(moves(findings(header + real, "Things.kt", own))).containsExactly("`two()` above `one()`")
+            val fake = "@Preview fun CameraPreview() = 1\nprivate fun two() = 1"
+            assertThat(findings(header + fake, "Things.kt", own)).isEmpty()
+        }
+
+        @Test
+        fun `a provider never owns the file, also with its name`() {
+            val code = "class Names : PreviewParameterProvider<Int> { override val values = sequenceOf(1) }\nclass Search"
+            assertMoves(code, "Names.kt", "`Names` below `Search`", header = imports)
+        }
+
+        @Test
+        fun `a region moves no preview ahead of production code, and a group of previews is one finding`() {
+            val hidden = """
+                // region Search
+                fun a() = 1
+                @Preview fun APreview() = 1
+                private fun help() = 1
+                // endregion
+                fun b() = 1
+            """
+            assertMoves(hidden, "Search.kt", "`APreview()` below `b()`", header = imports)
+            val group = """
+                // region Previews
+                @Preview fun APreview() = 1
+                @Preview fun BPreview() = 1
+                // endregion
+                fun b() = 1
+            """
+            assertMoves(group, "Search.kt", "the region `Previews` below `b()`", header = imports)
+        }
+    }
+
+    @Nested
+    inner class RegionsInFiles {
+
+        private val group = """
+            // region Trim
+            fun a() = 1
+            private fun help() = 1
+            fun b() = 1
+            // endregion
+        """
+
+        @Test
+        fun `a named region keeps helpers next to their function, and moves as one`() {
+            assertThat(messages(group + "private fun c() = 1", "Text.kt")).isEmpty()
+            assertMoves("private fun c() = 1\n$group", "Text.kt", "`c()` below the region `Trim`")
+            val low = "internal fun x() = 1\ninternal fun y() = 1\n$group"
+            assertMoves(low, "Text.kt", "the region `Trim` above `x()`")
+        }
+
+        @Test
+        fun `an unnamed group gives no exception`() {
+            val code = "fun a() = 1\nprivate fun help() = 1\nfun b() = 1"
+            assertMoves(code, "Text.kt", "`help()` below `b()`")
+        }
+
+        @Test
+        fun `a region does not move a model ahead of its owner`() {
+            val code = """
+                // region Models
+                data class Args(val x: Int)
+                data class Page(val x: Int)
+                // endregion
+                class Search
+            """
+            assertMoves(code, "Search.kt", "the region `Models` below `Search`")
+            val spanning = """
+                // region Search
+                data class Args(val x: Int)
+                class Search
+                fun a() = 1
+                // endregion
+            """
+            assertMoves(spanning, "Search.kt", "`Args` below `Search`")
+        }
+
+        @Test
+        fun `a region inside a class changes nothing at file scope`() {
+            val code = """
+                private fun help() = 1
+                class Search {
+                $group
+                }
+                fun c() = 1
+            """
+            assertMoves(code, "Search.kt", "`help()` below `c()`")
+        }
+
+        @Test
+        fun `reports what a region holds that does not belong together`() {
+            val helper = """
+                // region Trim
+                private fun help() = 1
+                fun a() = 1
+                // endregion
+            """
+            assertThat(messages(helper, "Text.kt")).singleElement().asString()
+                .startsWith("`help()`, a private function, starts the region `Trim` in `Text.kt`.")
+                .endsWith("Fix: move `help()` below `a()`.")
+            val mixed = """
+                // region Trim
+                fun a() = 1
+                internal fun b() = 1
+                // endregion
+            """
+            assertThat(messages(mixed, "Text.kt")).singleElement().asString()
+                .endsWith("Fix: move `b()` out of the region `Trim`, below the region `Trim`.")
+        }
+
+        @Test
+        fun `reports each malformed marker at file scope once, and none in a class`() {
+            val code = """
+                // region
+                fun a() = 1
+                // endregion
+                // region Empty
+                // endregion
+                // region Open
+                fun b() = 1
+            """
+            assertThat(messages(code, "Text.kt").map { it.substringBefore(". Why") }).containsExactly(
+                "This region in `Text.kt` has no name",
+                "The region `Empty` in `Text.kt` holds no declaration",
+                "The region `Open` in `Text.kt` is never closed",
+            )
+            assertThat(
+                messages(
+                    """
+                class Text {
+                // region Open
+                fun b() = 1
+                }
+            """,
+                    "Text.kt",
+                ),
+            ).isEmpty()
+        }
+
+        @Test
+        fun `says what to delete when a region gets empty`() {
+            val code = """
+                // region Help
+                private fun help() = 1
+                val x = 1
+                // endregion
+                fun a() = 1
+            """
+            assertMoves(code, "Text.kt", "the region `Help` without `x` below `a()`")
+            val inner = """
+                // region Work
+                fun a() = 1
+                // region Args
+                class Args
+                // endregion
+                // endregion
+            """
+            assertMoves(inner, "Text.kt", "`Args` above `a()`, and delete the region `Args`, which is then empty")
+        }
+
+        @Test
+        fun `takes the previews out of a region that a function has to pass`() {
+            val code = """
+                private fun help() = 1
+                // region Trim
+                fun a() = 1
+                fun b() = 1
+                @Preview fun APreview() = 1
+                // endregion
+            """
+            assertMoves(
+                code,
+                "Text.kt",
+                "`help()` below the region `Trim`, and `APreview()` out of that region, below `help()`",
+                header = imports,
+            )
+        }
+    }
+
+    @Nested
+    inner class PartialTypes {
+
+        @Test
+        fun `a missing annotation class silences only its function`() {
+            val code = """
+                import com.missing.Mystery
+                @Mystery fun first() = 1
+                private fun help() = 1
+                fun load() = 1
+            """
+            assertThat(moves(partly(code, "Things.kt"))).containsExactly("`help()` below `load()`")
+        }
+
+        @Test
+        fun `a missing supertype silences only its class`() {
+            val code = """
+                class Names : com.missing.Base()
+                data class Args(val x: Int)
+                private fun help() = 1
+                class Search
+                fun load() = 1
+            """
+            assertThat(moves(partly(code, "Search.kt"))).containsExactly("`Args` below `Search`", "`help()` below `load()`")
+            val unknown = "class Names : com.missing.Base() { fun a() = Args(1) }\ndata class Args(val x: Int)"
+            assertThat(partly(unknown, "Helpers.kt")).isEmpty()
+        }
+
+        @Test
+        fun `a multipreview whose own annotation is missing may be a preview`() {
+            val code = """
+                import com.missing.Preview
+                @Preview annotation class Shots
+                private fun help() = 1
+                @Shots fun a() = 1
+            """
+            assertThat(partly(code, "Shots.kt")).isEmpty()
+        }
+
+        @Test
+        fun `without a classpath an explicit import still tells what an annotation is`() {
+            val code = """
+                @Preview fun SearchPreview() = Unit
+                private class Names : PreviewParameterProvider<Int>
+                private enum class Tab { ONE }
+                @Composable fun Search() = Unit
+            """
+            assertThat(moves(untyped(imports + code, "Search.kt"))).containsExactly(
+                "`Tab` above `SearchPreview()`",
+                "`Search()` above `SearchPreview()`",
+            )
+        }
+
+        @Test
+        fun `survives code that does not compile`() {
+            listOf(
+                "class", "fun", "fun ()", "class A : A\nclass B : A", "interface A : B\ninterface B : A\nclass C : A",
+                "// region X\nclass {\n// endregion", "@ fun a() = 1\nclass B", "object\nfun x(", "typealias A = A\nclass A\nclass B : A",
+            ).forEach { code -> partly(code, "A.kt") }
+        }
+    }
+
+    @Nested
+    inner class Identities {
+
+        private val twoProblems = """
+            private fun help(x: Int) = 1
+            private fun help(x: String) = 1
+            fun a() = 1
+            fun b() = 1
+
+        """
+
+        @Test
+        fun `two problems in a file have two identities, with the package and the file`() {
+            assertThat(identities("package one\n$twoProblems", "Text.kt"))
+                .containsExactly("one.Text.kt\$position help(Int)", "one.Text.kt\$position help(String)")
+            assertThat(identities("package two\n$twoProblems", "Text.kt")).allMatch { it.startsWith("two.") }
+            assertThat(
+                identities(
+                    """
+                // region
+                fun a() = 1
+                // endregion
+                // region
+                fun a(x: Int) = 1
+                // endregion
+            """,
+                    "A.kt",
+                ),
+            )
+                .doesNotHaveDuplicates().hasSize(2)
+        }
+
+        @Test
+        fun `an unrelated edit keeps the identities`() {
+            val before = identities(twoProblems, "Text.kt")
+            val edits = listOf(
+                "// A comment.\n" + twoProblems,
+                "/** Doc. */ @Suppress " + twoProblems,
+                twoProblems.replace(" = 1", " = 2"),
+                twoProblems + "val x = 1\nprivate fun other() = 1",
+                "class Args\n$twoProblems",
+            )
+            edits.forEach { assertThat(identities(it, "Text.kt")).describedAs(it).isEqualTo(before) }
+            assertThat(
+                identities(
+                    """
+                class B
+                fun c() = 1
+                class D
+
+            """,
+                    "Text.kt",
+                ),
+            ).containsExactly("Text.kt\$position c()")
+        }
+
+        @Test
+        fun `the file name and the order are two findings`() {
+            val code = "data class Args(val x: Int)\nclass Search { fun find(args: Args) = 1 }"
+            assertThat(identities(code, "Helpers.kt")).containsExactly("Helpers.kt\$position Args", "Helpers.kt\$file name Search")
+        }
+
+        private fun identities(code: String, name: String) = findings(code, name).map { it.entity.signature }
+    }
+
+    private fun assertMoves(code: String, name: String, vararg expected: String, header: String = "") {
+        val moves = moves(findings("${header.trimIndent()}\n${code.trimIndent()}", name))
+        assertThat(moves).containsExactly(*expected)
+    }
+
+    private fun moves(findings: List<Finding>): List<String> =
+        findings.map { it.message.substringAfter("Fix: ").removePrefix("move ").removeSuffix(".").substringBefore(", or put it") }
+
+    private fun messages(code: String, name: String) = findings(code, name).map { it.message }
+
+    private fun findings(code: String, name: String, vararg more: String): List<Finding> =
+        withTypes(code.trimLines(), compose, preview, errors, useCase, *more) { it.check(name) }
+
+    /** With the standard library, but types that are missing. */
+    private fun partly(code: String, name: String): List<Finding> = KotlinAnalysisApiEngine().use {
+        it.compile(code.trimLines(), listOf(compose, preview).map(String::trimIndent), allowCompilationErrors = true).check(name)
+    }
+
+    private fun untyped(code: String, name: String): List<Finding> = withoutClasspath(code.trimLines()) { it.check(name) }
+
+    private fun String.trimLines() = lines().joinToString("\n") { it.trim() }
+
+    private fun KtFile.check(name: String): List<Finding> {
+        virtualFile.rename(null, name)
+        return FileDeclarationOrder().visitFile(this, LanguageVersionSettingsImpl.DEFAULT)
+    }
+}

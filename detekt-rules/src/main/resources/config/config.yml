@@ -46,3 +46,7 @@ futured:
     # A source set is the folder in `src`, such as `iosSimulatorArm64Test`, `testFixtures` or `androidTestDebug`.
     # So a production package named `test` is checked, and so is a flavor such as `testflight`.
     excludes: ['**/src/{test,tests,*Test,*Tests}/**', '**/src/{test,*Test}[A-Z]*/**', '**/build/generated/**', '**/_template/**']
+  FileDeclarationOrder:
+    active: true
+    # The same as in ClassMemberOrder, so the layout rules agree on the code they check.
+    excludes: ['**/src/{test,tests,*Test,*Tests}/**', '**/src/{test,*Test}[A-Z]*/**', '**/build/generated/**', '**/_template/**']
