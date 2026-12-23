@@ -281,10 +281,6 @@ internal fun KtNamedDeclaration.isPublic(): Boolean = FunctionBand.of(this) == F
 internal fun KtFile.hasPublicCallable(): Boolean =
     declarations.any { (it is KtNamedFunction || it is KtProperty) && (it as KtNamedDeclaration).isPublic() }
 
-/** Whether the file has a function or a property that other files can see. */
-internal fun KtFile.hasVisibleCallable(): Boolean =
-    declarations.any { (it is KtNamedFunction || it is KtProperty) && (it as KtNamedDeclaration).isVisible() }
-
 private fun KtClassOrObject.isInterface(): Boolean = this is KtClass && isInterface()
 
 private fun KtClassOrObject.isDataType(): Boolean = hasModifier(KtTokens.DATA_KEYWORD)
