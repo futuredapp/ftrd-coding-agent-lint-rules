@@ -42,6 +42,6 @@ futured:
     testDoubleWords: ['Preview', 'Previews', 'Mock', 'Mocks', 'Fake', 'Fakes', 'Stub', 'Stubs']
     # Names that differ on purpose, such as 'com.example.CheckoutScreen=GuestCheckoutComponent'.
     aliases: []
-    # Every test source set, by its folder under src, so production code in a package named `test` is checked.
-    # And the copy-paste screen scaffold of the KMP template.
-    excludes: ['**/src/test*/**', '**/src/*Test*/**', '**/_template/**', '**/_Template*']
+    # Test source sets by their folder under src, so a package named `test` and a flavor such as `testflight` are checked.
+    # And generated code and the copy-paste screen scaffold of the KMP template.
+    excludes: ['**/src/{test,tests,*Test,*Tests}/**', '**/src/{test,*Test}[A-Z]*/**', '**/build/generated/**', '**/_template/**', '**/_Template*']

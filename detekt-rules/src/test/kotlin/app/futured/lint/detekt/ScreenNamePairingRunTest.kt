@@ -96,11 +96,14 @@ class ScreenNamePairingRunTest {
             "src/androidTestDebug/kotlin/shop/PaymentComponent.kt",
             "src/testDebug/kotlin/shop/PaymentComponent.kt",
             "src/testFixtures/kotlin/shop/PaymentComponent.kt",
+            "src/tests/kotlin/shop/PaymentComponent.kt",
+            "src/integrationTests/kotlin/shop/PaymentComponent.kt",
+            "build/generated/ksp/main/kotlin/shop/PaymentComponent.kt",
             "src/commonMain/kotlin/shop/_template/PaymentComponent.kt",
             "src/commonMain/kotlin/shop/_TemplateComponent.kt",
         ],
     )
-    fun `skips tests and the template scaffolds`(path: String) {
+    fun `skips tests, generated code and the template scaffolds`(path: String) {
         write(path, "$CHECKOUT_SCREEN\n\n" + component.substringAfter("\n"))
 
         assertThat(run(AnalysisMode.Full)).isEmpty()
@@ -112,9 +115,10 @@ class ScreenNamePairingRunTest {
             "src/commonMain/kotlin/com/example/test/PaymentComponent.kt",
             "src/main/kotlin/com/example/commonTest/PaymentComponent.kt",
             "src/latestMain/kotlin/com/example/PaymentComponent.kt",
+            "src/testflight/kotlin/com/example/PaymentComponent.kt",
         ],
     )
-    fun `checks production code in a package named like a test folder`(path: String) {
+    fun `checks production code in a package or a flavor named like a test folder`(path: String) {
         write(path, "$CHECKOUT_SCREEN\n\n" + component.substringAfter("\n"))
 
         assertThat(run(AnalysisMode.Full)).hasSize(1)
