@@ -43,10 +43,7 @@ private class Generics(
     function: KtNamedFunction,
     private val receiver: KtTypeReference,
 ) {
-    private val bounds: Map<String, List<KtTypeReference>> = function.typeParameters.associate { parameter ->
-        val constraints = function.typeConstraints.filter { it.subjectTypeParameterName?.getReferencedName() == parameter.name }
-        parameter.name.orEmpty() to listOfNotNull(parameter.extendsBound) + constraints.mapNotNull { it.boundTypeReference }
-    }
+    private val bounds = function.boundsByTypeParameter
     private val used: List<String> = buildList {
         val open = ArrayDeque(listOf(receiver))
         while (open.isNotEmpty()) {

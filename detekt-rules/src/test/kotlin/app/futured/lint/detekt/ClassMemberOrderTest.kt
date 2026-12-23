@@ -981,6 +981,139 @@ class ClassMemberOrderTest {
         }
 
         @Test
+        fun `puts overloads with an internal one next to a region of public functions, not into it`() {
+            assertFixes(
+                """
+                // region Load
+                fun load() = 1
+                // endregion
+                fun save() = 1
+                fun load(id: Int) = id
+                internal fun load(name: String) = name
+                """,
+                "move `load(Int)` and `load(String)` directly below the region `Load`",
+                """
+                // region Load
+                fun load() = 1
+                // endregion
+                fun load(id: Int) = id
+                internal fun load(name: String) = name
+                fun save() = 1
+                """,
+            )
+            assertFixes(
+                """
+                // region Load
+                fun load() = 1
+                fun sync() = 1
+                // endregion
+                fun save() = 1
+                fun load(id: Int) = id
+                internal fun load(name: String) = name
+                """,
+                "move `load(Int)` and `load(String)` directly above the region `Load`",
+                """
+                fun load(id: Int) = id
+                internal fun load(name: String) = name
+                // region Load
+                fun load() = 1
+                fun sync() = 1
+                // endregion
+                fun save() = 1
+                """,
+            )
+        }
+
+        @Test
+        fun `splits overloads with an internal one when both sides of the region would separate them`() {
+            assertFixes(
+                """
+                // region Load
+                fun open() = 1
+                fun load() = 1
+                fun sync() = 1
+                // endregion
+                fun load(id: Int) = id
+                internal fun load(name: String) = name
+                fun save() = 1
+                """,
+                "move `load(Int)` directly below `load()`, and `load(String)` to the internal functions",
+                """
+                // region Load
+                fun open() = 1
+                fun load() = 1
+                fun load(id: Int) = id
+                fun sync() = 1
+                // endregion
+                fun save() = 1
+                internal fun load(name: String) = name
+                """,
+            )
+        }
+
+        @Test
+        fun `an overload that is out of place stays out of a region when it has an internal one`() {
+            assertFixes(
+                """
+                // region Load
+                fun load() = 1
+                // endregion
+                private fun help() = 1
+                private fun trim() = 1
+                fun load(id: Int) = id
+                internal fun load(name: String) = name
+                """,
+                "move `load(Int)` and `load(String)` directly below the region `Load`",
+                """
+                // region Load
+                fun load() = 1
+                // endregion
+                fun load(id: Int) = id
+                internal fun load(name: String) = name
+                private fun help() = 1
+                private fun trim() = 1
+                """,
+            )
+        }
+
+        @Test
+        fun `an override with an unknown owner does not hide the private overload next to it`() {
+            val code = """
+                import lib.Base
+                class Store : Base() {
+                    val first = 1
+                    override fun load() = Unit
+                    private fun load(id: Int) = id
+                    val last = 1
+                }
+            """
+
+            assertThat(untyped(code).single().message).contains("`load(Int)` splits the initialization of `Store`")
+                .endsWith("Fix: move `load(Int)` below `last`, and keep the properties and `init` blocks in their order.")
+        }
+
+        @Test
+        fun `messages and identities tell a vararg and generic bounds apart`() {
+            val code = """
+                class A {
+                    private fun add(name: String) = name
+                    private fun add(vararg names: String) = names
+                    private fun <T : Number> add(item: T) = item
+                    private fun <T : CharSequence> add(item: T) = item
+                    fun a() = 1
+                    fun b() = 1
+                    fun c() = 1
+                    fun d() = 1
+                    fun e() = 1
+                }
+            """
+            val labels = listOf("add(String)", "add(vararg String)", "<T : Number> add(T)", "<T : CharSequence> add(T)")
+
+            assertThat(moves(code)).containsExactlyElementsOf(labels.map { "`$it` -> below `e()`" })
+            assertThat(findings(code).map { it.entity.signature }).containsExactlyElementsOf(labels.map { "A\$position $it" })
+        }
+
+        @Test
         fun `leaves overloads in interface regions alone`() {
             val code = """
                 interface Actions { fun find(id: Int); fun close() }

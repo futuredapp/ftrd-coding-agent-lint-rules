@@ -113,6 +113,19 @@ class FunctionOrderTest {
     }
 
     @Test
+    fun `a function without a band hides no overload next to it`() {
+        val unknown = { function: KtNamedFunction -> FunctionBand.of(function).takeIf { function.valueParameters.isNotEmpty() } }
+        val before = order("fun load() = 1\nprivate fun load(id: Int) = id", unknown)
+        val after = order("private fun load(id: Int) = id\nfun load() = 1", unknown)
+        val between = order("fun load(id: Int) = 1\nfun load() = 1\nprivate fun load(name: String) = 1", unknown)
+
+        assertThat(before.blocks.map { it.band }).containsExactly(PRIVATE)
+        assertThat(after.blocks.map { it.band }).containsExactly(PRIVATE)
+        assertThat(between.blocks.map { it.band }).containsExactly(PUBLIC, PRIVATE)
+        assertThat((before.blocks + after.blocks + between.blocks).flatMap { it.functions }).allMatch { it.valueParameters.isNotEmpty() }
+    }
+
+    @Test
     fun `a less visible overload is next to its more visible one only without a declaration or a region between them`() {
         val separators = listOf(
             "val x = 1",

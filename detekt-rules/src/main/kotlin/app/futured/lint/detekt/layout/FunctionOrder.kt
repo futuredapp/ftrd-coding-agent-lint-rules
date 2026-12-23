@@ -49,13 +49,24 @@ internal class RegionContentProblem(
 
 /**
  * [function] has the same receiver and name as [overload] and the same band, but another function of that band stands between them.
- * To join them, [moving] goes directly next to [overload]: [function], the overloads that follow it, and the helpers that belong to them.
+ * To join them, [moving] goes to [place]: [function], the overloads that follow it, and the helpers that belong to them.
  */
 internal class SeparatedOverload(
     val function: KtNamedFunction,
     val moving: List<KtNamedFunction>,
+    val place: OverloadPlace,
+) {
+    val overload: KtNamedFunction get() = place.overload
+}
+
+/** Where overloads can join [overload]: directly below or above it, or next to the whole [region] around it. */
+internal class OverloadPlace(
     val overload: KtNamedFunction,
     val goesBelow: Boolean,
+    /** Null when the place is next to [overload] itself. */
+    val region: Region? = null,
+    /** Those that can't come along, because the region around [overload] holds another band. They go to their own band. */
+    val leaving: List<KtNamedFunction> = emptyList(),
 )
 
 /**
@@ -110,17 +121,18 @@ internal class FunctionOrder(
                 val homeIndex = runs.indexOf(home)
                 (runs - setOf(home)).map { run ->
                     val goesBelow = runs.indexOf(run) > homeIndex
-                    SeparatedOverload(run.first().function, run.flatMap { it.withHelpers() }, home.neighbor(goesBelow), goesBelow)
+                    val moving = run.flatMap { it.withHelpers() }
+                    SeparatedOverload(run.first().function, moving, home.placeFor(moving, goesBelow))
                 }
             }
         }
 
-    /** The overload in [blocks] that [block] can join, when [block] itself is out of place. */
-    fun overloadIn(blocks: Collection<FunctionBlock>, block: FunctionBlock): KtNamedFunction? = overloadKeys[block.main]
+    /** The place next to its overloads in [blocks] that [block] can go to, when [block] itself is out of place. */
+    fun placeIn(blocks: Collection<FunctionBlock>, block: FunctionBlock): OverloadPlace? = overloadKeys[block.main]
         ?.takeIf { block.region == null }
         ?.let { key -> runsOfOverloads(blocks.filter { it.band == block.band }).filter { overloadKeys[it.first().function] == key } }
         ?.takeIf { it.isNotEmpty() }
-        ?.let { homeOf(it).neighbor(goesBelow = true) }
+        ?.let { homeOf(it).placeFor(block.functions, goesBelow = true) }
 
     private fun blockOf(region: Region, inside: List<KtNamedFunction>): FunctionBlock? {
         val operations = inside.filter { bands[it] != FunctionBand.PRIVATE }
@@ -128,23 +140,25 @@ internal class FunctionOrder(
         return band?.let { FunctionBlock(it, region, inside) }
     }
 
-    /** One block for each function, and none for a less visible overload next to a more visible one, whose block it joins. */
+    /**
+     * One block for each function, and none for a less visible overload next to a more visible one, whose block it joins.
+     * A function without a band is no block, and like any other declaration it separates the overloads around it.
+     */
     private fun blocksOutsideRegions(functions: List<KtNamedFunction>, regions: Regions): List<FunctionBlock> {
         val runs = mutableListOf<MutableList<KtNamedFunction>>()
-        for (function in functions) {
+        for (function in functions.filter { bands[it] != null }) {
             val run = runs.lastOrNull()
                 ?.takeIf { overloadKeys[function] != null && overloadKeys[it.last()] == overloadKeys[function] }
                 ?.takeIf { regions.areAdjacent(it.last(), function) }
             if (run == null) runs += mutableListOf(function) else run += function
         }
         return runs.flatMap { run ->
-            // An override without a known band is most likely public.
-            val visibility = run.map { bands[it] ?: FunctionBand.PUBLIC }
-            val mains = run.indices.filter { visibility[it] == visibility.min() }
-            mains.mapIndexedNotNull { index, main ->
+            val band = run.mapNotNull { bands[it] }.min()
+            val mains = run.indices.filter { bands[run[it]] == band }
+            mains.mapIndexed { index, main ->
                 val from = if (index == 0) 0 else main
                 val to = mains.getOrElse(index + 1) { run.size }
-                bands[run[main]]?.let { FunctionBlock(it, region = null, run.subList(from, to), run[main]) }
+                FunctionBlock(band, region = null, run.subList(from, to), run[main])
             }
         }
     }
@@ -164,10 +178,21 @@ internal class FunctionOrder(
     private fun homeOf(runs: List<List<Operation>>): List<Operation> =
         runs.first().takeIf { run -> run.any { it.isInRegion } } ?: runs.find { run -> run.any { it.hasHelpers } } ?: runs.first()
 
-    /** The function to go next to, in a region when there is one, for the same reason as in [homeOf]. */
-    private fun List<Operation>.neighbor(goesBelow: Boolean): KtNamedFunction {
-        val candidates = filter { it.isInRegion }.ifEmpty { this }
-        return (if (goesBelow) candidates.last() else candidates.first()).function
+    /**
+     * The place in this group for [moving], in a region when there is one, for the same reason as in [homeOf].
+     * A region can't take a function of another band. Then all of [moving] stay outside it, or else those functions leave.
+     */
+    private fun List<Operation>.placeFor(moving: List<KtNamedFunction>, goesBelow: Boolean): OverloadPlace {
+        fun List<Operation>.edge(isLower: Boolean) = if (isLower) last() else first()
+        val inRegion = filter { it.isInRegion }.ifEmpty { this }.edge(goesBelow)
+        val others = moving.filter { bands[it] !in setOf(inRegion.block.band, FunctionBand.PRIVATE) }
+        if (!inRegion.isInRegion || others.isEmpty()) return OverloadPlace(inRegion.function, goesBelow)
+
+        val outside = filterNot { it.isInRegion }.ifEmpty { null }?.edge(goesBelow)?.let { OverloadPlace(it.function, goesBelow) }
+        return outside
+            ?: listOf(goesBelow, !goesBelow).firstOrNull { edge(it).isAtEdge(it) }
+                ?.let { isLower -> edge(isLower).let { OverloadPlace(it.function, isLower, it.block.region) } }
+            ?: OverloadPlace(inRegion.function, goesBelow, leaving = others)
     }
 
     /** One function of the band of its [block]. */
@@ -183,6 +208,10 @@ internal class FunctionOrder(
         }
         val isInRegion = block.region != null
         val hasHelpers = helpers.isNotEmpty()
+
+        /** Whether no other function of its band stands between it and the lower or upper end of its region. */
+        fun isAtEdge(isLower: Boolean): Boolean =
+            block.functions.filter { bands[it] == block.band }.let { if (isLower) it.last() else it.first() } == function
 
         fun withHelpers(): List<KtNamedFunction> = listOf(function) + if (isInRegion) helpers else block.functions - function
     }
