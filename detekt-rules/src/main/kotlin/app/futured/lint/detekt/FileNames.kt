@@ -33,8 +33,7 @@ internal class FileNames(
     fun shown(region: Region): String {
         val inside = declarations.filter { it in region }
         val start = inside.find { it is KtNamedFunction } ?: inside.firstOrNull()
-        return (if (region.name.isEmpty()) "the region without a name" else "the region `${region.name}`") +
-            if (start != null && regions.hasTwin(region)) " that starts with ${shown(start)}" else ""
+        return regions.shown(region, start?.let { shown(it) })
     }
 
     fun shown(member: FileMember): String = member.region?.let { shown(it) } ?: shown(member.main)

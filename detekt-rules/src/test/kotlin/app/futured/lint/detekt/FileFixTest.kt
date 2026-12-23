@@ -90,7 +90,10 @@ class FileFixTest {
         withoutClasspath("$HEADER\n$file") { ClassMemberOrder().visitFile(it, LanguageVersionSettingsImpl.DEFAULT) }
             .map { it.message }.toSet()
 
-    /** Random declarations, one on a line, in regions up to two deep. Names repeat, so there are overloads and equal regions. */
+    /**
+     * Random declarations, one on a line, in regions up to two deep.
+     * Names repeat, so there are overloads and equal regions, also nested ones.
+     */
     private fun randomFile(random: Random): List<String> {
         val types = mutableListOf(
             "interface Main { fun a(): MainArgs; fun b(): MainResult }",
@@ -129,21 +132,20 @@ class FileFixTest {
             }
         }
 
-        // Two regions that start at the same declaration have different names.
-        fun region(outer: String?) {
-            val name = (listOf("Work", "Work", "Save", "Main") - setOfNotNull(outer)).random(random)
+        fun region(isInner: Boolean) {
+            val name = listOf("Work", "Work", "Save", "Main").random(random)
             lines += "// region $name"
             val isForPreviews = random.nextInt(4) == 0
             repeat(random.nextInt(1, 5)) {
                 when {
-                    outer == null && random.nextInt(4) == 0 -> region(name)
+                    !isInner && random.nextInt(4) == 0 -> region(isInner = true)
                     isForPreviews && random.nextInt(3) > 0 -> lines += "@Preview fun save$number(p: P${number++}) = sample()"
                     else -> declaration()
                 }
             }
             lines += "// endregion"
         }
-        repeat(random.nextInt(2, 8)) { if (random.nextInt(3) == 0) region(null) else declaration() }
+        repeat(random.nextInt(2, 8)) { if (random.nextInt(3) == 0) region(isInner = false) else declaration() }
         return lines
     }
 
@@ -252,7 +254,7 @@ private class FixedFile(
         val (what, from, side, to, _) = step.destructured
         val parts = ITEM.findAll(what).map { item ->
             val (thing, one, more) = item.destructured
-            if (thing.startsWith("the region ")) {
+            if (thing.isRegion()) {
                 val region = regionNamed(thing)
                 val staying = THING.findAll(one + more).map { lineOf(it.value) }.toSet()
                 val markers = markersStaying(region, staying);
@@ -264,7 +266,7 @@ private class FixedFile(
         }.toList()
         if (from.isNotEmpty()) check(parts.flatMap { it() }.all { it in linesOf(regionNamed(from)) }) { fix }
         val isBelow = side == "below"
-        val next = if (to.startsWith("the region ")) regionNamed(to).let { if (isBelow) it.end else it.start } else lineOf(to)
+        val next = if (to.isRegion()) regionNamed(to).let { if (isBelow) it.end else it.start } else lineOf(to)
         return Move({ parts.flatMap { it() } }, isBelow, next)
     }
 
@@ -291,10 +293,19 @@ private class FixedFile(
     }
 
     private fun regionNamed(name: String): Markers {
-        val (label, first) = checkNotNull(REGION.matchEntire(name)) { name }.destructured
-        val twins = regions().filter { it.start.text == "// region $label" }
+        val (level, label, first) = checkNotNull(REGION.matchEntire(name)) { name }.destructured
+        val named = regions().filter { it.start.text == "// region $label" }
+        val twins = named.filter { region ->
+            val around = named.count { it.start != region.start && region.start in linesOf(it) }
+            val inside = named.count { it.start != region.start && it.start in linesOf(region) }
+            level == when {
+                around > 0 -> "inner "
+                inside > 0 -> "outer "
+                else -> ""
+            }
+        }
         if (first.isEmpty()) return twins.single()
-        return twins.first { region ->
+        return twins.single { region ->
             val inside = linesOf(region).filterNot { it.text.isMarker() }
             (inside.find { "fun " in it.text.substringBefore('{') } ?: inside.firstOrNull()) == lineOf(first)
         }
@@ -313,13 +324,15 @@ private class FixedFile(
         return found.singleOrNull() ?: found.single { "fun $label()" in it.text }
     }
 
+    private fun String.isRegion() = REGION.matches(this)
+
     private fun String.isMarker() = startsWith("//")
 
     private companion object {
-        const val REGION_NAME = "the region `[^`]+`(?: that starts with `[^`]+`)?"
+        const val REGION_NAME = "the (?:outer |inner )?region `[^`]+`(?: that starts with `[^`]+`)?"
         const val LIST = "(?:(?:$REGION_NAME|`[^`]+`)(?:, | and )?)+"
         val RENAME = Regex("^rename the file to `(\\w+)\\.kt`")
-        val REGION = Regex("the region `([^`]+)`(?: that starts with (`[^`]+`))?")
+        val REGION = Regex("the (outer |inner )?region `([^`]+)`(?: that starts with (`[^`]+`))?")
         val THING = Regex("$REGION_NAME|`[^`]+`")
         val DELETE = Regex(", and delete ($LIST), which (?:is|are) then empty")
         val DELETE_LAST = Regex(", and delete ($LIST) when nothing is left in (?:it|them)")

@@ -457,6 +457,34 @@ class FileDeclarationOrderTest {
     @Nested
     inner class RegionsInFiles {
 
+        @Test
+        fun `says which of two nested regions with one name it means`() {
+            val whole = """
+                // region Work
+                // region Work
+                internal fun find() = 1
+                // endregion
+                // endregion
+                fun load() = 1
+            """
+            assertThat(messages(whole, "Text.kt")).singleElement().asString()
+                .startsWith("The outer region `Work`, a group of internal functions, stands above `load()`")
+                .endsWith("Fix: move the outer region `Work` below `load()`.")
+            val part = """
+                // region Work
+                // region Work
+                internal fun find() = 1
+                // endregion
+                fun load() = 1
+                fun save() = 1
+                // endregion
+            """
+            assertThat(messages(part, "Text.kt")).singleElement().asString().endsWith(
+                "Fix: move `find()` out of the outer region `Work`, below the outer region `Work`, " +
+                    "and delete the inner region `Work`, which is then empty.",
+            )
+        }
+
         private val group = """
             // region Trim
             fun a() = 1
