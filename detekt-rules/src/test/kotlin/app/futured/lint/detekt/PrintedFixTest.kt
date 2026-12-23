@@ -446,7 +446,8 @@ internal class FixedClass(
             val isDone = readIsDone(place)
             steps += {
                 val whatMoves = moving().filter { !isMakingRoom || it in linesOf(checkNotNull(leaves)) }
-                if (whatMoves.isNotEmpty() && !isDone(whatMoves)) {
+                val hasLeft = leaves == null || whatMoves.none { it in linesOf(leaves) }
+                if (whatMoves.isNotEmpty() && !(hasLeft && isDone(whatMoves))) {
                     lines -= whatMoves.toSet()
                     lines.addAll(putting(), whatMoves)
                     moved += whatMoves
@@ -463,7 +464,10 @@ internal class FixedClass(
         }
     }
 
-    /** Returns whether a fix of another rule has moved something already, so that it stands below or above what this [place] names. */
+    /**
+     * Returns whether another fix has moved something already, so that it stands below or above what this [place] names.
+     * That is not enough for what has to leave a region, because it can have moved together with that region.
+     */
     private fun readIsDone(place: String): (List<Line>) -> Boolean {
         val (side, name) = LOOSE.matchEntire(place)?.destructured ?: return { false }
         val edge = edgeOf(name, side)
