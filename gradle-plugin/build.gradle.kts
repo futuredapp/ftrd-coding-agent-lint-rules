@@ -82,6 +82,7 @@ tasks.test {
         ":ktlint-rules:publishToMavenLocal",
         ":detekt-rules:publishToMavenLocal",
         ":detekt-config:publishToMavenLocal",
+        ":konsist-rules:publishToMavenLocal",
         "publishToMavenLocal",
     )
     systemProperty("futuredLint.version", project.version.toString())
