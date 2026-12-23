@@ -27,10 +27,10 @@ internal class MemberNames(
     /** With its kind, `load()`, a public function, for example. */
     fun described(member: Member): String {
         val noun = when {
-            member.region != null && member.section != Section.INTERFACES -> "a group of ${member.section.functions} functions"
-            member.region == null && member.main is KtNamedFunction && member.section != Section.ENTRY_POINT -> nounOf(member.main)
+            member.region != null && member.kind != Section.INTERFACES -> "a group of ${member.kind.functions} functions"
+            member.region == null && member.main is KtNamedFunction && member.kind != Section.ENTRY_POINT -> nounOf(member.main)
             member.first is KtClassInitializer -> null
-            else -> member.section.noun
+            else -> member.kind.noun
         }
         return listOfNotNull(shown(member), noun).joinToString(", ") + if (noun != null) "," else ""
     }

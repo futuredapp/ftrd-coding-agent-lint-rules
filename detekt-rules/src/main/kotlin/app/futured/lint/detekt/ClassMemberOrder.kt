@@ -17,10 +17,12 @@ import app.futured.lint.detekt.layout.label
 import app.futured.lint.detekt.layout.parseRegions
 import com.intellij.psi.PsiElement
 import dev.detekt.api.Config
+import dev.detekt.api.Configuration
 import dev.detekt.api.Entity
 import dev.detekt.api.Finding
 import dev.detekt.api.Location
 import dev.detekt.api.Rule
+import dev.detekt.api.config
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.KtClassBody
 import org.jetbrains.kotlin.psi.KtClassInitializer
@@ -71,6 +73,16 @@ import org.jetbrains.kotlin.psi.psiUtil.parentsWithSelf
  *
  * The rule runs without type resolution too, in code that only iOS compiles, and checks everything that needs no types there.
  *
+ * Five switches, all on by default, each turn one part of the order off. The rule then ignores what the part is about:
+ * no finding asks to move it, and no message names that order. The markers and the content of regions are always checked.
+ * - `checkInitialization`: properties, `init` blocks and secondary constructors at the top. Off, they may stand anywhere and never move,
+ *   so they stay where they are when a fix moves the region around them.
+ * - `checkFunctionOrder`: sections 3 to 6. Off, functions and their regions have any order among themselves,
+ *   but still stand between the properties and the types. A function of another visibility separates no overloads then.
+ * - `checkTypePlacement`: sections 7 and 8. Off, a type stays in its region when a fix moves the region.
+ * - `checkOverloads`: overloads stand together.
+ * - `checkUseCaseEntryPoint`: `execute` or `build` is the first function. Off, it counts as an override outside a region.
+ *
  * Known gaps, where the rule stays silent:
  * - An override of a type that does not resolve, because it may come from an interface or from the superclass.
  *   So `execute` of a use case in `iosMain` is not checked.
@@ -91,6 +103,24 @@ class ClassMemberOrder(
     config: Config = Config.empty,
 ) : Rule(config, DESCRIPTION) {
 
+    @Configuration("Properties, `init` blocks and secondary constructors stand at the top, with nothing else between them")
+    private val checkInitialization: Boolean by config(true)
+
+    @Configuration("Public functions stand first, then the regions of interfaces, internal and protected functions, and private ones")
+    private val checkFunctionOrder: Boolean by config(true)
+
+    @Configuration("Nested types and then the companion object stand at the end")
+    private val checkTypePlacement: Boolean by config(true)
+
+    @Configuration("Overloads stand together")
+    private val checkOverloads: Boolean by config(true)
+
+    @Configuration("`execute` or `build` is the first function of a use case")
+    private val checkUseCaseEntryPoint: Boolean by config(true)
+
+    private val checks by lazy(LazyThreadSafetyMode.NONE) {
+        LayoutChecks(checkInitialization, checkFunctionOrder, checkTypePlacement, checkOverloads, checkUseCaseEntryPoint)
+    }
     private val useCases by lazy(LazyThreadSafetyMode.NONE) { UseCaseContracts.from(config) }
 
     override fun visitKtFile(file: KtFile) {
@@ -100,7 +130,7 @@ class ClassMemberOrder(
     private fun check(klass: KtClassOrObject) {
         val body = klass.body ?: return
         val identities = mutableMapOf<String, Int>()
-        ClassLayout(klass, body, useCases).problems().sortedBy { it.location.textRange.startOffset }.forEach { problem ->
+        ClassLayout(klass, body, useCases, checks).problems().sortedBy { it.location.textRange.startOffset }.forEach { problem ->
             // Only malformed markers can still be equal. Without the number, a baseline entry for one would hide the other.
             val number = identities.merge(problem.identity, 1, Int::plus) ?: 1
             val signature = "${klass.path()}$${problem.identity}" + if (number > 1) " #$number" else ""
@@ -137,6 +167,7 @@ private class ClassLayout(
     private val klass: KtClassOrObject,
     private val body: KtClassBody,
     useCases: UseCaseContracts,
+    private val checks: LayoutChecks,
 ) {
     private val name = if (klass is KtObjectDeclaration && klass.isCompanion()) {
         "the companion object of `${klass.containingClassOrObject?.name}`"
@@ -149,8 +180,9 @@ private class ClassLayout(
     private val names = MemberNames(body.declarations, regions, ::bandOf)
 
     /** `execute` or `build` of a use case. A region for its interface, which it does not need, brings the general rule back. */
-    private val entryPoint: KtNamedFunction? =
+    private val useCaseFunction: KtNamedFunction? =
         SingleInterfaceUseCase.entryPoint(contracts, useCases)?.takeIf { interfacesOf(it).isEmpty() }
+    private val entryPoint = useCaseFunction?.takeIf { checks.useCaseEntryPoint }
     private val isEntryPointFirst = entryPoint == functions.firstOrNull()
 
     /** The outermost regions that belong to an interface, with their functions. */
@@ -178,19 +210,23 @@ private class ClassLayout(
         content = order.regionProblems + interfaceGroups.flatMap { (region, inside) -> featureGroupProblems(region, inside) }
         val leadingHelpers = content.filter { it.kind == RegionContentProblem.Kind.STARTS_WITH_HELPER }.flatMap { it.functions }.toSet()
         arrangement = Arrangement(members(leadingHelpers))
-        moves = ClassMoves(arrangement, regions, order)
-        separated = order.separatedOverloads(moves.blocksAfter)
+        val overloads = Overloads(functions, order, checks, ::bandOf)
+        moves = ClassMoves(arrangement, regions, overloads)
+        separated = overloads.separatedIn(moves.blocksAfter)
         val lateEntryPoint = entryPoint.takeIf { !isEntryPointFirst }
         val unplaced = functions - arrangement.members.flatMap { it.functions }.toSet() - setOfNotNull(lateEntryPoint)
-        val interfaceOverrides = unplaced.filter { contracts.ownerOf(it) is OverrideOwner.Interface }
-        val overloads = Overloads(functions)
-        val plan = MemberPlan(moves, regions, order, separated, content, unplaced, interfaceOverrides, overloads, lateEntryPoint)
+        val interfaceOverrides = unplaced.filter { it != useCaseFunction && contracts.ownerOf(it) is OverrideOwner.Interface }
+        val ignored = body.declarations.filter { sectionOf(it)?.let(checks::ignores) == true }
+        val plan = MemberPlan(moves, regions, checks, separated, content, unplaced, interfaceOverrides, ignored, overloads, lateEntryPoint)
         initialization = Initialization(arrangement)
         fixes = MemberFixes(names, regions, moves, plan)
     }
 
     fun problems(): List<LayoutProblem> =
-        regions.problems.map { LayoutProblem("region marker ${it.identity}", it.marker, klass, it.messageIn(name)) } +
+        regions.problems.map { problem ->
+            val message = problem.messageIn(name, helpersNeedRegion = checks.functionOrder)
+            LayoutProblem("region marker ${problem.identity}", problem.marker, klass, message)
+        } +
             listOfNotNull(entryPoint?.takeIf { !isEntryPointFirst }?.let { lateEntryPoint(it) }) +
             moves.all.map { position(it) } +
             content.map { regionContent(it) } +
@@ -227,20 +263,27 @@ private class ClassLayout(
         // One member for all entries, because they always stand together.
         val lastEntry = body.declarations.lastOrNull { it is KtEnumEntry }
         val others = body.declarations.mapNotNull { declaration ->
-            when (declaration) {
-                is KtProperty, is KtClassInitializer -> Section.INITIALIZATION
-                is KtSecondaryConstructor -> Section.CONSTRUCTORS
-                is KtEnumEntry -> Section.ENUM_ENTRIES.takeIf { declaration == lastEntry }
-                is KtObjectDeclaration -> if (declaration.isCompanion()) Section.COMPANION else Section.NESTED_TYPES
-                is KtClassOrObject -> Section.NESTED_TYPES
-                else -> null
-            }?.let { Member(it, declaration) }
+            sectionOf(declaration)?.takeIf { !checks.ignores(it) && (it != Section.ENUM_ENTRIES || declaration == lastEntry) }
+                ?.let { Member(it, declaration) }
         }
         val implementations = interfaceGroups.map { (region, inside) ->
             Member(Section.INTERFACES, inside.first(), region, inside, leadingHelpers = leadingHelpers)
         }
-        val blocks = order.blocks.map { Member(sectionOf(it), it.first, it.region, it.functions, it, leadingHelpers) }
+        val blocks = order.blocks.map { block ->
+            val kind = sectionOf(block)
+            Member(checks.placeOf(kind), block.first, block.region, block.functions, block, leadingHelpers, kind)
+        }
         return (others + implementations + blocks).sortedBy { it.offset }
+    }
+
+    /** Null for a function, whose section depends on its [FunctionBlock]. */
+    private fun sectionOf(declaration: KtDeclaration): Section? = when (declaration) {
+        is KtProperty, is KtClassInitializer -> Section.INITIALIZATION
+        is KtSecondaryConstructor -> Section.CONSTRUCTORS
+        is KtEnumEntry -> Section.ENUM_ENTRIES
+        is KtObjectDeclaration -> if (declaration.isCompanion()) Section.COMPANION else Section.NESTED_TYPES
+        is KtClassOrObject -> Section.NESTED_TYPES
+        else -> null
     }
 
     private fun sectionOf(block: FunctionBlock): Section = when (block.band) {
@@ -258,7 +301,8 @@ private class ClassLayout(
             "${subject.capitalized()} splits the initialization of $name. $SPLIT_WHY Fix: $fix$order."
         } else {
             val described = if (move.isInRegion) "$subject, ${names.nounOf(member.first)}," else names.described(member)
-            "${described.capitalized()} stands ${if (move.isDown) "above" else "below"} ${neighborOf(move)} in $name. $ORDER_WHY Fix: $fix."
+            val side = if (move.isDown) "above" else "below"
+            "${described.capitalized()} stands $side ${neighborOf(move)} in $name. ${checks.whyOrder} Fix: $fix."
         }
         return LayoutProblem(
             "position ${identityOf(member)}",
@@ -297,8 +341,7 @@ private class ClassLayout(
 
             RegionContentProblem.Kind.OTHER_BAND ->
                 "$function, $noun, is in $region of $name, which holds ${names.pluralNounOf(problem.anchor)}. " +
-                    "Why: a region counts as one block in the order of the class, so it can't hold two of its sections. " +
-                    "Fix: ${fixes.leaveRegion(problem.function, problem.region)}."
+                    "${checks.whyOneSection} Fix: ${fixes.leaveRegion(problem.function, problem.region)}."
         }
         return problem("region content", problem.function, message)
     }
@@ -325,7 +368,5 @@ private class ClassLayout(
     private companion object {
         const val RAISING = "which keeps the order of the initialization"
         const val SPLIT_WHY = "Why: properties and `init` blocks run from top to bottom, so a reader must see them together."
-        const val ORDER_WHY = "Why: a class reads from its state through its entry points to its details, " +
-            "so a reader misses a member that is out of this order."
     }
 }

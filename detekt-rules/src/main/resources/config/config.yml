@@ -42,6 +42,17 @@ futured:
     allowedComplexity: 14
   ClassMemberOrder:
     active: true
+    # Each switch turns one part of the order off. The rule then ignores that part and moves nothing because of it.
+    # Properties, `init` blocks and secondary constructors stand at the top, with nothing else between them.
+    checkInitialization: true
+    # Public functions, the regions of interfaces, internal and protected functions, private functions.
+    checkFunctionOrder: true
+    # Nested types, then the companion object, at the end.
+    checkTypePlacement: true
+    # Overloads stand together.
+    checkOverloads: true
+    # `execute`, or `build` in Arkitekt, is the first function of a use case.
+    checkUseCaseEntryPoint: true
     # The test source sets, then generated code and the copy-paste scaffolds of the KMP template.
     # A source set is the folder in `src`, such as `iosSimulatorArm64Test`, `testFixtures` or `androidTestDebug`.
     # So a production package named `test` is checked, and so is a flavor such as `testflight`.
