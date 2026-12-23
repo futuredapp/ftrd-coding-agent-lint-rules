@@ -353,7 +353,7 @@ class FileDeclarationOrderTest {
             listOf("fun Search.go() = 1", "val limit = 1").forEach {
                 assertThat(messages(search + it, "Helpers.kt")).singleElement().asString().endsWith(
                     "Fix: rename the file to `Search.kt` by hand, after a check of its Swift callers: " +
-                        "the rename also changes the Swift entry point of its top-level functions and properties.",
+                        "the rename also changes the Swift entry point of its public top-level functions and properties.",
                 )
             }
         }
@@ -910,6 +910,309 @@ class FileDeclarationOrderTest {
                 fun c() = 1
             """
             assertThat(moves(untyped(code, "Things.kt"))).containsExactly("`SearchPreview()` below `c()`", "`Names` below `c()`")
+        }
+    }
+
+    /** What only the previews of a file use belongs to them as much as to the production code. */
+    @Nested
+    inner class PreviewHelpers {
+
+        @Test
+        fun `a helper of a preview stands with the previews`() {
+            val code = """
+                @Composable internal fun OrderTimeline() = StepCard()
+                @Composable private fun StepCard() = Unit
+                // region preview
+                @Preview @Composable internal fun OrderTimelinePreview() { OrderTimeline(); timelineStep() }
+                internal fun timelineStep() = Unit
+                // endregion preview
+            """
+            assertThat(messages(imports + code, "OrderTimeline.kt")).isEmpty()
+        }
+
+        @Test
+        fun `a helper may stand in its section, before the first preview or between them`() {
+            val main = "@Composable fun Card() = row()\n"
+            val shared = "internal fun shared() = 1\n"
+            val row = "private fun row() = Unit\n"
+            val one = "@Preview fun OnePreview() = sample()\n"
+            val two = "@Preview fun TwoPreview() = sample()\n"
+            listOf("internal fun sample() = 1\n", "private fun sample() = 1\n").forEach { helper ->
+                listOf(
+                    main + shared + helper + row + one + two,
+                    main + shared + row + helper + one + two,
+                    main + shared + row + one + helper + two,
+                    main + shared + row + one + two + helper,
+                ).forEach {
+                    assertThat(messages(imports + it, "Card.kt")).describedAs(it).isEmpty()
+                }
+            }
+        }
+
+        @Test
+        fun `reports a helper in a third place`() {
+            val code = """
+                @Composable fun Card() { row(); cell() }
+                private fun row() = Unit
+                internal fun sample() = 1
+                private fun cell() = Unit
+                @Preview fun CardPreview() = sample()
+            """
+            assertThat(messages(imports + code, "Card.kt")).singleElement().asString()
+                .startsWith("`sample()`, a preview helper, stands above `cell()`, a private function, in `Card.kt`.")
+                .endsWith("Fix: move `sample()` below `cell()`.")
+        }
+
+        @Test
+        fun `classes, objects and helpers of helpers count`() {
+            val code = """
+                @Composable fun Card(state: State) = row()
+                class State
+                private fun row() = Unit
+                internal object CardPreviewData { private val items = listOf(item()) }
+                private fun item() = Item(limit)
+                private val limit = 3
+                private data class Item(val x: Int)
+                @Preview fun CardPreview() = Card(State()).also { CardPreviewData.toString() }
+                private class Names : PreviewParameterProvider<Label> { override val values = sequenceOf(Label()) }
+                internal class Label
+            """
+            assertThat(messages(imports + code, "Card.kt")).isEmpty()
+        }
+
+        @Test
+        fun `a helper makes nothing else wrong`() {
+            val overloads = """
+                fun load() = row()
+                internal fun sample() = 1
+                private fun load(x: Int) = x
+                internal fun save() = load(1)
+                private fun row() = 1
+                @Preview fun APreview() = sample()
+            """
+            assertMoves(overloads, "Text.kt", "`sample()` below `row()`", header = imports)
+            val owner = """
+                // region Previews
+                @Preview fun CardPreview() = Card(CardPreviewData.x)
+                internal object CardPreviewData { val x = 1 }
+                // endregion
+                class Card(val x: Int)
+            """
+            assertMoves(owner, "Things.kt", "the region `Previews` below `Card`", header = imports)
+        }
+
+        @Test
+        fun `what production code uses, or what is public, is no helper`() {
+            val code = """
+                @Preview fun APreview() { shared(); open() }
+                internal fun shared() = 1
+                fun open() = 1
+                fun a() = shared()
+            """
+            val moves = arrayOf("`shared()` and `APreview()` below `a()` in this order", "`shared()` below `a()`")
+            assertMoves(code, "Text.kt", *moves, header = imports)
+            val recursive = """
+                private fun a(): Int = b()
+                private fun b(): Int = a()
+                internal fun c() = 1
+                @Preview fun APreview() = 1
+            """
+            assertThat(messages(imports + recursive, "Text.kt")).hasSize(1)
+        }
+
+        @Test
+        fun `a private function goes below the production code, not below the previews`() {
+            val code = """
+                @Composable fun CouponScreenUi() { Row() }
+                @Composable private fun Row() = Unit
+                @Composable internal fun CouponSheet() = CouponScreenUi()
+                // region Previews
+                @Preview @Composable internal fun EmptyPreview() = Showcase()
+                @Preview @Composable internal fun FullPreview() = Showcase()
+                @Composable internal fun Showcase() = Unit
+                // endregion Previews
+            """
+            assertMoves(code, "CouponScreenUi.kt", "`Row()` below `CouponSheet()`", header = imports)
+            val two = code.replace("private fun Row() = Unit", "private fun Row() = Cell()\n@Composable private fun Cell() = Unit")
+                .replace("// region Previews", "@Composable internal fun CouponCard() = CouponSheet()\n// region Previews")
+            assertMoves(two, "CouponScreenUi.kt", "`Row()` below `CouponCard()`", "`Cell()` below `CouponCard()`", header = imports)
+        }
+
+        @Test
+        fun `a region of previews and their helpers moves as one`() {
+            val code = """
+                // region Previews
+                @Preview fun CardPreview() = sample(limit)
+                private const val limit = 1
+                private fun sample(x: Int) = x
+                // endregion
+                @Composable fun Card() = Unit
+            """
+            assertMoves(code, "Card.kt", "the region `Previews` below `Card()`", header = imports)
+        }
+
+        @Test
+        fun `is silent when a reference that does not resolve may make it a helper`() {
+            fun code(call: String) = """
+                import androidx.compose.runtime.Composable
+                import androidx.compose.ui.tooling.preview.Preview
+                @Composable fun Card() { row(); cell() }
+                private fun row() = Unit
+                internal fun RowScope.sample() = 1
+                private fun cell() = Unit
+                @Preview fun CardPreview() { $call }
+            """
+            assertThat(moves(untyped(code("Row { sample() }"), "Card.kt"))).isEmpty()
+            assertThat(moves(untyped(code("Row { }"), "Card.kt"))).containsExactly("`row()` below `RowScope.sample()`")
+        }
+    }
+
+    @Nested
+    inner class PreviewRegions {
+
+        @Test
+        fun `reports the production function in a region of previews once, and leaves the previews there`() {
+            val code = """
+                @Composable fun Card() = row()
+                // region Previews
+                @Preview fun OnePreview() = Card()
+                internal fun shared() = 1
+                @Preview fun TwoPreview() = Card()
+                // endregion
+                private fun row() = Unit
+            """
+            val alone = code.replace("private fun row() = Unit", "").replace("= row()", "= Unit")
+            assertThat(messages(imports + alone, "Card.kt")).singleElement().asString()
+                .startsWith("`shared()`, an internal function, is in the region `Previews` of `Card.kt`, which holds previews.")
+                .endsWith("Fix: move `shared()` out of the region `Previews`, below `Card()`.")
+            assertMoves(
+                code,
+                "Card.kt",
+                "the region `Previews` without `shared()` below `row()`",
+                "`shared()` out of the region `Previews`, below `Card()`",
+                header = imports,
+            )
+        }
+
+        @Test
+        fun `does not call a region of mostly previews a group of functions`() {
+            val code = """
+                // region Previews
+                internal fun shared() = 1
+                @Preview fun OnePreview() = 1
+                @Preview fun TwoPreview() = 1
+                // endregion
+                private class State
+                internal fun load(): Any = State()
+            """
+            assertThat(messages(imports + code, "Text.kt")).noneMatch { "a group of internal functions" in it }
+        }
+
+        @Test
+        fun `a type goes into no region that loses all that is in it`() {
+            val code = """
+                // region Main
+                // region Work
+                enum class Result { ONE }
+                // endregion
+                // region Other
+                @Preview fun one() = 1
+                private fun detail() = 1
+                // endregion
+                @Preview fun two() = 1
+                fun load() = 1
+                // endregion
+                class Search { fun b(): Int = 1 }
+            """
+            val functions = "`load()`, `detail()`, `one()` and `two()` below the region `Main` in this order, " +
+                "and delete the region `Other`, which is then empty"
+            assertMoves(code, "Small.kt", functions, functions, "`Search` below the region `Work`", header = imports)
+        }
+
+        @Test
+        fun `as many previews as functions are a region of previews when one starts it, private functions aside`() {
+            val code = """
+                // region Work
+                private fun find() = 1
+                @Preview fun one() = 1
+                internal fun help() = 1
+                @Preview fun two() = 1
+                // endregion
+            """
+            assertThat(messages(imports + code, "Text.kt")).hasSize(2).allMatch { "which holds previews" in it }
+        }
+
+        @Test
+        fun `the main declaration and its previews stay in one region`() {
+            val code = """
+                // region Card
+                @Composable fun Card() = Unit
+                @Preview fun OnePreview() = Card()
+                @Preview fun TwoPreview() = Card()
+                // endregion
+            """
+            assertThat(messages(imports + code, "Card.kt")).isEmpty()
+        }
+    }
+
+    @Nested
+    inner class NamesOfFunctionsAndTypes {
+
+        private val types = """
+            private class A
+            private class B
+            private enum class C { ONE }
+
+        """.trimIndent()
+
+        @Test
+        fun `a function with the name of the file in lower case comes first when it is all that is visible`() {
+            val function = "fun String.autoStatusBar() = this\n"
+            assertThat(messages(function + "fun autoStatusBar(x: Int) = x\n" + types, "AutoStatusBar.kt")).isEmpty()
+            assertThat(messages(function + types + "private fun help() = 1", "AutoStatusBar.kt")).isEmpty()
+            assertMoves(types + function, "AutoStatusBar.kt", "`String.autoStatusBar()` above `A`")
+            assertMoves(function + types, "StatusBar.kt", "`String.autoStatusBar()` below `C`")
+            assertMoves(function + types + "class D", "AutoStatusBar.kt", "`String.autoStatusBar()` below `C`", "`D` above `A`")
+        }
+
+        @Test
+        fun `an internal type does not compete with a public one that has the name of the file`() {
+            val code = """
+                data class FaqItemsDto(val items: List<FaqItemDto>)
+                data class FaqItemDto(val x: Int)
+                internal object FaqItemsSerializer { fun read(): FaqItemsDto? = null; fun one(): FaqItemDto? = null }
+            """
+            assertMoves(code, "FaqItemDto.kt", "`FaqItemsDto` below `FaqItemDto`")
+            val internalOwner = "data class SearchResult(val x: Int)\ninternal class Search { fun find(): SearchResult? = null }"
+            assertThat(messages(internalOwner, "SearchResult.kt")).isEmpty()
+            val equal = "class UserMapper { fun map(): User? = null }\ndata class User(val x: Int)"
+            assertThat(messages(equal, "User.kt")).isEmpty()
+            val internal = equal.replace("data", "internal data").replace("class UserMapper", "internal class UserMapper")
+            assertThat(messages(internal, "User.kt")).isEmpty()
+        }
+
+        @Test
+        fun `a visible composable silences the check of the name`() {
+            val code = """
+                class SuggestionLiftState
+                @Composable fun Lift(state: SuggestionLiftState) = Unit
+                @Composable fun Drop(state: SuggestionLiftState) = Unit
+            """
+            assertThat(messages(imports + code, "SuggestionLift.kt")).isEmpty()
+        }
+
+        @Test
+        fun `speaks of Swift only when the file exports something, and of the platform files with expect`() {
+            val search = "class Search { fun find(): SearchResult? = null }\ndata class SearchResult(val x: Int)\n"
+            fun fix(more: String) = untyped(search + more, "Helpers.kt").single().message.substringAfter("Fix: ")
+            assertThat(fix("internal fun a() = 1\ninternal val b = 1\nprivate fun c() = 1")).isEqualTo("rename the file to `Search.kt`.")
+            assertThat(fix("fun a() = 1")).contains("Swift entry point")
+            assertThat(fix("val a = 1")).contains("Swift entry point")
+            assertThat(fix("internal expect fun a(): Int")).isEqualTo(
+                "rename the file to `Search.kt`, and give its platform files, such as `Helpers.android.kt` and `Helpers.ios.kt`, " +
+                    "the same new name.",
+            )
+            assertThat(fix("expect fun a(): Int")).contains("Swift entry point", "its platform files")
         }
     }
 

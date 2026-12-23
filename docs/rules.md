@@ -89,6 +89,7 @@ What is the main declaration:
 | --- | --- |
 | A type or a composable with the name of the file | That one. `Catalog.kt` starts with `Catalog`, then `DefaultCatalog` |
 | One interface and its implementation | The interface, also in a file named `DefaultCatalog.kt`, which the rule reports |
+| Only functions with the name of the file, apart from the case of its first letter, and no visible type | All of them together, such as `fun Modifier.autoStatusBar()` in `AutoStatusBar.kt` |
 | One regular class, and models that its signatures use | The class, also in a file named `SearchResult.kt`, which the rule reports |
 | One use case, and types that its signatures use | The use case |
 | Several equal types, or only functions | None. Any descriptive name is fine |
@@ -97,16 +98,27 @@ What is the main declaration:
   That rule leaves out one case, so this one reports it: one regular type, and functions that all have it in their signature, such as `class Search` and `fun open(search: Search)` in `Helpers.kt`.
   A file with a model and its mapping functions keeps its descriptive name.
   A platform suffix does not count: `Search.android.kt` fits `Search`.
-- A rename is never automatic. When the file has top-level functions or properties, it also changes the Swift entry point, so check the Swift callers first.
+- A visible composable silences the check of the name.
+  A file `SuggestionLift.kt` with `class SuggestionLiftState` and composables that all take it gets no report, because a screen with its state class looks the same.
+- A rename is never automatic.
+  When the file has public top-level functions or properties, it also changes the Swift entry point, so check the Swift callers first.
+  When it has `expect` declarations, its platform files, such as `Search.android.kt` and `Search.ios.kt`, need the same new name.
+- Two public types can both look like the main one, such as `UserMapper` and `User` in `User.kt`.
+  Then the rule does not say which one comes first.
+  An internal type does not compete with a public one that has the name of the file.
 - Named regions work as in [`ClassMemberOrder`](#classmemberorder): one may keep private helpers next to their operations, and counts as one block.
   It moves no preview ahead of production code, and no supporting type ahead of its owner.
+  A production function between the previews of a region has to leave it.
+- A preview helper is an internal or private declaration that only previews of the file use, or other preview helpers, such as `internal object CardPreviewData`.
+  It may stand in its own section or anywhere among the previews.
+  Known gap: production code in another file may use an internal one, and the rule can't see that.
 - Overloads with the same receiver type and name stand together.
 - Top-level properties and type aliases may stand anywhere, because moving a property can change the initialization.
 - When a type and a composable are both visible and neither has the name of the file, the rule does not say which one comes first.
   The types still stand above the other functions.
 - The fixes of one report fit together: apply them in any order, and the file is right.
   "Below `a()` in this order" lists everything that has to stand there.
-- Code that only iOS compiles has no type resolution. There the rule skips functions and classes whose annotations or supertypes it can't see, and checks the rest.
+- Code that only iOS compiles has no type resolution. There the rule skips functions and classes whose annotations or supertypes it can't see, and what may be a preview helper, and checks the rest.
 - It skips the same files as `ClassMemberOrder`.
 
 ### Konsist

@@ -22,6 +22,8 @@ internal class FileTarget(
     private val order: FunctionOrder,
     members: List<FileMember>,
     private val arrangement: FileArrangement,
+    /** Production functions in a region of previews. They have to leave it. */
+    intruders: List<FileMember>,
 ) {
     val tree = FileTree(declarations, regions)
 
@@ -36,17 +38,19 @@ internal class FileTarget(
 
     /** Those that have a place in the [tree] now. The order is that of the tree, see [current]. */
     private val placed = arrangement.inPlace.toMutableList()
+    private val productionFunctions = (members + intruders).flatMap { it.block?.functions.orEmpty() }.toSet()
     private val blockOfRegion = members.filter { it.region != null }.mapNotNull { it.block }.associateBy { it.region }
 
     init {
         val leaving = order.regionProblems.filter { it.kind == RegionContentProblem.Kind.OTHER_BAND }.map { it.function }
-        val leavingMembers = leaving.map { memberOf(it) }
-        sections = (members + leavingMembers).flatMap { member -> member.declarations.map { it to member.section } }.toMap()
+        val leavingMembers = leaving.map { memberOf(it) } + intruders
+        sections = (members + arrangement.helpers + leavingMembers)
+            .flatMap { member -> member.declarations.map { it to member.section } }.toMap()
 
         order.regionProblems.filter { it.kind == RegionContentProblem.Kind.STARTS_WITH_HELPER }.forEach { problem ->
             place(problem.functions.map { tree.nodeOf(it) }, tree.nodeOf(problem.anchor), isBelow = true)
         }
-        leaving.forEach { tree.nodeOf(it).detach() }
+        leavingMembers.flatMap { it.declarations }.forEach { tree.nodeOf(it).detach() }
         val moves = arrangement.moves.associateBy { it.member }
         val units = moves.keys.filter { it.region == null }.associateWith { member -> member.declarations.map { tree.nodeOf(it) } }
         units.values.flatten().forEach { it.detach() }
@@ -74,6 +78,8 @@ internal class FileTarget(
         leftBehind.forEach { (region, declarations) -> keepWhole(region.nested, declarations) }
         tree.prune(regions.roots)
         keepWhatStandsRight(FileTree(declarations, regions))
+        regions.roots.forEach { emptyWithoutAnchor(it) }
+        tree.prune(regions.roots)
     }
 
     /** Whether [member] still has to move, and not only because another one stood in the wrong place next to it. */
@@ -134,13 +140,21 @@ internal class FileTarget(
         }
     }
 
+    /** When nothing in [region] stays, no fix can say what to move next to there. So those that came go beside it, in the same order. */
+    private fun emptyWithoutAnchor(region: Region) {
+        region.nested.forEach { emptyWithoutAnchor(it) }
+        val node = tree.nodeOf(region)
+        val content = node.children.toList()
+        if (node.parent != null && content.isNotEmpty() && content.all { it in placements }) node.insertBeside(content, isBelow = false)
+    }
+
     private fun referenceOf(member: FileMember, index: Map<KtDeclaration, Int>): Int? =
         contentOf(member).mapNotNull { index[it] }.minOrNull()
 
     /** Functions can have gone into the region of the member or out of it. */
     private fun contentOf(member: FileMember): List<KtDeclaration> {
         val inside = member.region?.let { tree.nodeOf(it).declarations } ?: return member.declarations
-        return if (member.block == null) inside else inside.filter { it is KtNamedFunction && sections[it] != FileSection.PREVIEWS }
+        return if (member.block == null) inside else inside.filter { it in productionFunctions }
     }
 
     private fun isInFunctionRegion(declaration: KtDeclaration): Boolean =
@@ -202,7 +216,7 @@ internal class FileTarget(
     }
 
     private fun upperFor(member: FileMember, others: List<FileMember>, isDown: Boolean?): FileMember? = when (isDown) {
-        null -> others.lastOrNull { !member.precedes(it) }
+        null -> others.takeWhile { !member.precedes(it) }.lastOrNull()
         true -> others.lastOrNull { it.precedes(member) }?.let { lastArrivalAfter(it, member, others) }
         false -> null
     }

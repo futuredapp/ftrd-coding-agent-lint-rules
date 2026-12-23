@@ -54,6 +54,7 @@ internal class FileNames(
         declaration in owner.main -> "the main declaration"
         declaration in owner.implementations -> "the implementation of ${shown(owner.main.first())}"
         roles[declaration] == DeclarationRole.PREVIEW -> if (declaration is KtNamedFunction) "a preview" else "a preview provider"
+        roles[declaration] == DeclarationRole.PREVIEW_HELPER -> "a preview helper"
         declaration is KtNamedFunction -> visibilityOf(declaration).let { if (it == "internal") "an $it function" else "a $it function" }
         roles[declaration] == DeclarationRole.ERROR_TEMPLATE -> "an error template"
         owner.main.isEmpty() -> "a type"
@@ -68,7 +69,11 @@ internal class FileNames(
 
     private fun groupNounOf(member: FileMember): String = when {
         member.section == FileSection.MAIN -> "the group with the main declaration"
-        member.block != null -> "a group of ${visibilityOf(member.block.main, member.block.band)} functions"
+        member.block != null -> {
+            val functions = "${visibilityOf(member.block.main, member.block.band)} functions"
+            val previews = declarations.count { member.region?.contains(it) == true && roles[it] == DeclarationRole.PREVIEW }
+            if (previews > member.functions.size) "a group of previews and $functions" else "a group of $functions"
+        }
         member.section == FileSection.PREVIEWS -> "a group of previews"
         else -> "a group of types"
     }

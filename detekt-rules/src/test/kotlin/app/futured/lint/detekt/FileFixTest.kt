@@ -79,10 +79,12 @@ class FileFixTest {
         assertThat(classFindings(file)).isEqualTo(classFindings)
     }
 
-    private fun findings(file: FixedFile): List<FoundInFile> = withoutClasspath("$HEADER\n$file") {
-        it.virtualFile.rename(null, "${file.name}.kt")
-        FileDeclarationOrder().visitFile(it, LanguageVersionSettingsImpl.DEFAULT)
-    }.map { FoundInFile(it.entity.signature, it.message) }
+    private fun findings(file: FixedFile): List<FoundInFile> = runCatching {
+        withoutClasspath("$HEADER\n$file") {
+            it.virtualFile.rename(null, "${file.name}.kt")
+            FileDeclarationOrder().visitFile(it, LanguageVersionSettingsImpl.DEFAULT)
+        }.map { FoundInFile(it.entity.signature, it.message) }
+    }.getOrElse { throw AssertionError("the rule failed in ${file.name}.kt\n$file\n${it.stackTraceToString().take(TRACE)}", it) }
 
     private fun classFindings(file: FixedFile): Set<String> =
         withoutClasspath("$HEADER\n$file") { ClassMemberOrder().visitFile(it, LanguageVersionSettingsImpl.DEFAULT) }
@@ -103,6 +105,9 @@ class FileFixTest {
             "@Composable internal fun Ui(p: String) { }",
             "@Composable fun Parts() = 1",
             "class Odd : Missing()",
+            "internal object Samples",
+            "internal fun sample() = detail()",
+            "private fun detail() = Samples",
         )
         var number = 0
         val lines = mutableListOf<String>()
@@ -110,7 +115,7 @@ class FileFixTest {
         fun declaration() {
             val id = number++
             val function = "fun ${listOf("load", "find", "help$id", "save$id").random(random)}(p: P$id) = 1"
-            lines += when (random.nextInt(14)) {
+            lines += when (random.nextInt(16)) {
                 0, 1, 2, 3, 4 -> if (types.isEmpty()) function else types.removeAt(random.nextInt(types.size))
                 5 -> "val v$id = 1"
                 6 -> "typealias A$id = Int"
@@ -118,6 +123,8 @@ class FileFixTest {
                 8 -> "@Preview private $function"
                 9 -> "internal $function"
                 10, 11 -> "private $function"
+                12 -> "@Preview fun help$id(p: P$id) = ${listOf("sample", "detail").random(random)}()"
+                13 -> "internal fun help$id(p: P$id) = sample()"
                 else -> function
             }
         }
@@ -126,7 +133,14 @@ class FileFixTest {
         fun region(outer: String?) {
             val name = (listOf("Work", "Work", "Save", "Main") - setOfNotNull(outer)).random(random)
             lines += "// region $name"
-            repeat(random.nextInt(1, 5)) { if (outer == null && random.nextInt(4) == 0) region(name) else declaration() }
+            val isForPreviews = random.nextInt(4) == 0
+            repeat(random.nextInt(1, 5)) {
+                when {
+                    outer == null && random.nextInt(4) == 0 -> region(name)
+                    isForPreviews && random.nextInt(3) > 0 -> lines += "@Preview fun save$number(p: P${number++}) = sample()"
+                    else -> declaration()
+                }
+            }
             lines += "// endregion"
         }
         repeat(random.nextInt(2, 8)) { if (random.nextInt(3) == 0) region(null) else declaration() }
@@ -135,6 +149,7 @@ class FileFixTest {
 
     private companion object {
         const val FILES = 60
+        const val TRACE = 1_000
 
         /** Things has no declaration of its name, so there the types have to prove the main one, or nothing does. */
         val NAMES = listOf("Main", "Search", "Ui", "Parts", "Things", "MainTemplate")
@@ -289,7 +304,7 @@ private class FixedFile(
         val label = name.trim('`').substringBefore('(')
         val parameter = name.substringAfter('(', "").substringBefore(')')
         val pattern = when {
-            '(' !in name -> "(class|interface|val|typealias) $label\\b.*"
+            '(' !in name -> "(class|interface|object|val|typealias) $label\\b.*"
             parameter.isEmpty() -> "fun $label\\(.*"
             else -> "fun $label\\(p: $parameter\\).*"
         }
