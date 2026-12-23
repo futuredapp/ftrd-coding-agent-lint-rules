@@ -340,6 +340,25 @@ class FunctionOrderTest {
     }
 
     @Test
+    fun `overloads with another band go beside a region, and only above one that starts with a function`() {
+        fun placeAfter(start: String): OverloadPlace {
+            val region = listOf("// region Load", start, "fun load() = 1", "fun sync() = 1", "// endregion")
+            val rest = listOf("fun save() = 1", "fun load(x: Int) = x", "internal fun load(x: String) = x")
+            val order = order((region + rest).joinToString("\n"))
+            return order.separatedOverloads(order.blocks).single().place
+        }
+
+        val beside = placeAfter("")
+        assertThat(beside.region?.name).isEqualTo("Load")
+        assertThat(beside.goesBelow).isFalse()
+        assertThat(beside.leaving).isEmpty()
+        val inside = placeAfter("val x = 1")
+        assertThat(inside.region).isNull()
+        assertThat(inside.goesBelow).isTrue()
+        assertThat(inside.leaving.map { it.label }).containsExactly("load(String)")
+    }
+
+    @Test
     fun `helpers in a region and other bands do not separate overloads`() {
         val order = order(
             """

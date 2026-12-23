@@ -1,6 +1,7 @@
 package app.futured.lint.detekt.layout
 
 import org.jetbrains.kotlin.lexer.KtTokens
+import org.jetbrains.kotlin.psi.KtDeclaration
 import org.jetbrains.kotlin.psi.KtModifierListOwner
 import org.jetbrains.kotlin.psi.KtNamedFunction
 
@@ -134,6 +135,10 @@ internal class FunctionOrder(
         ?.takeIf { it.isNotEmpty() }
         ?.let { homeOf(it).placeFor(block.functions, goesBelow = true) }
 
+    /** The place next to its overloads in [blocks] that one [function] can go to when it leaves its region or its overloads. */
+    fun placeOutside(blocks: Collection<FunctionBlock>, function: KtNamedFunction): OverloadPlace? =
+        bands[function]?.let { placeIn(blocks, FunctionBlock(it, region = null, listOf(function))) }
+
     private fun blockOf(region: Region, inside: List<KtNamedFunction>): FunctionBlock? {
         val operations = inside.filter { bands[it] != FunctionBand.PRIVATE }
         val band = if (operations.isEmpty()) FunctionBand.PRIVATE else operations.mapNotNull { bands[it] }.minOrNull()
@@ -209,11 +214,19 @@ internal class FunctionOrder(
         val isInRegion = block.region != null
         val hasHelpers = helpers.isNotEmpty()
 
-        /** Whether no other function of its band stands between it and the lower or upper end of its region. */
-        fun isAtEdge(isLower: Boolean): Boolean =
-            block.functions.filter { bands[it] == block.band }.let { if (isLower) it.last() else it.first() } == function
+        /**
+         * Whether functions can go beyond the lower or upper end of its region with no other function of its band between them and it.
+         * Not above a region that starts with a property or a constructor, because functions stand below those.
+         */
+        fun isAtEdge(isLower: Boolean): Boolean {
+            val sameBand = block.functions.filter { bands[it] == block.band }
+            return if (isLower) sameBand.last() == function else sameBand.first() == function && startsWithFunction()
+        }
 
         fun withHelpers(): List<KtNamedFunction> = listOf(function) + if (isInRegion) helpers else block.functions - function
+
+        private fun startsWithFunction() =
+            function.parent.children.firstOrNull { it is KtDeclaration && block.region?.contains(it) == true } is KtNamedFunction
     }
 }
 
