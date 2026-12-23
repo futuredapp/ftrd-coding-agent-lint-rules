@@ -53,6 +53,8 @@ class ScreenNamePairingRunTest {
         "free, free, 1",
         "androidMain, androidMain, 1",
         "main, main, 1",
+        "desktopMain, desktopMain, 0",
+        "jvmMain, jvmMain, 0",
     )
     fun `needs the component in the source set of its contract`(contractSet: String, componentSet: String, findings: Int) {
         write("src/$contractSet/kotlin/shop/checkout/CheckoutScreen.kt", CHECKOUT_SCREEN)

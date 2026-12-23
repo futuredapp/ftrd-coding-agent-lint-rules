@@ -1,23 +1,14 @@
 package app.futured.lint.detekt
 
-import org.jetbrains.kotlin.analysis.api.KaExperimentalApi
 import org.jetbrains.kotlin.analysis.api.KaSession
 import org.jetbrains.kotlin.analysis.api.types.KaClassType
 import org.jetbrains.kotlin.analysis.api.types.KaFunctionType
 import org.jetbrains.kotlin.analysis.api.types.KaType
 import org.jetbrains.kotlin.name.ClassId
+import org.jetbrains.kotlin.psi.KtClassOrObject
 import org.jetbrains.kotlin.psi.KtNamedFunction
 
 internal val COMPOSABLE = ClassId.fromString("androidx/compose/runtime/Composable")
-
-@OptIn(KaExperimentalApi::class)
-internal fun KaSession.inputTypesOf(function: KtNamedFunction): List<KaType> {
-    val symbol = function.symbol
-    return symbol.valueParameters.map { it.returnType } +
-        listOfNotNull(symbol.receiverParameter?.returnType) +
-        symbol.contextParameters.map { it.returnType } +
-        symbol.typeParameters.flatMap { it.upperBounds }
-}
 
 /** The type and every type inside it, such as `CheckoutScreen` in `List<CheckoutScreen>`. */
 internal fun KaSession.partsOf(type: KaType, withFunctionTypes: Boolean = true): List<KaType> {
@@ -30,6 +21,9 @@ internal fun KaSession.partsOf(type: KaType, withFunctionTypes: Boolean = true):
 internal fun KaType.withSupertypes(session: KaSession): List<KaType> = with(session) {
     listOf(fullyExpandedType) + allSupertypes
 }
+
+internal fun KaSession.supertypesOf(klass: KtClassOrObject): List<KaType> =
+    klass.superTypeListEntries.mapNotNull { it.typeReference?.type }.flatMap { it.withSupertypes(this) }
 
 internal fun KaSession.classIdOf(type: KaType): ClassId? = type.expandedSymbol?.classId
 

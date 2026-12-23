@@ -16,6 +16,7 @@ import org.jetbrains.kotlin.psi.KtClassOrObject
 import org.jetbrains.kotlin.psi.KtDelegatedSuperTypeEntry
 import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.kotlin.psi.KtNamedFunction
+import org.jetbrains.kotlin.psi.KtTypeAlias
 
 /** A screen contract such as `shop.checkout.CheckoutScreen` with the feature prefix `Checkout`. [declaration] is null in a library. */
 internal class ScreenContract(
@@ -51,8 +52,13 @@ internal class ScreenContracts(
     }
 
     /** The contracts in the signature of [function]: its parameters, receiver, context and generic bounds, also inside a `List`. */
+    @OptIn(KaExperimentalApi::class)
     fun KaSession.linksOf(function: KtNamedFunction): ContractLinks {
-        val types = inputTypesOf(function)
+        val symbol = function.symbol
+        val types = symbol.valueParameters.map { it.returnType } +
+            listOfNotNull(symbol.receiverParameter?.returnType) +
+            symbol.contextParameters.map { it.returnType } +
+            symbol.typeParameters.flatMap { it.upperBounds }
         val parts = types.flatMap { partsOf(it) }
         // A callback that gets a contract doesn't hold one.
         val held = types.flatMap { partsOf(it, withFunctionTypes = false) }
@@ -62,9 +68,25 @@ internal class ScreenContracts(
         )
     }
 
-    /** Whether [klass] implements only [contract] and doesn't wrap it. An `expect` class and its `actual` ones are one class. */
-    fun KaSession.isOwnImplementation(klass: KtClass, contract: ScreenContract, compilation: ScreenCompilation): Boolean =
-        compilation.partsOf(klass).all { linksOf(it).single?.id == contract.id && !isDecorator(it, contract) }
+    /**
+     * Whether [klass] implements only [contract], doesn't wrap it, and nothing else implements it.
+     * An interface or an abstract class counts too, because others can build on it.
+     */
+    fun KaSession.isOnlyImplementation(klass: KtClass, contract: ScreenContract, compilation: ScreenCompilation): Boolean {
+        val parts = partsOf(klass, compilation)
+        return parts.all { it != null && linksOf(it).single?.id == contract.id && !isDecorator(it, contract) } &&
+            compilation.implementations(contract).all { it in parts || testDoubles.run { isTestDouble(it, contract) } }
+    }
+
+    /** [klass], or an `expect` class with its `actual` ones, also behind a type alias. A part that can't be found is null. */
+    private fun KaSession.partsOf(klass: KtClass, compilation: ScreenCompilation): List<KtClassOrObject?> {
+        if (!klass.isExpect()) return listOf(klass)
+        val actual = (compilation.declarationsOf(klass) - klass).map { part ->
+            val target = if (part is KtTypeAlias) part.getTypeReference()?.type?.expandedSymbol?.psi else part
+            target as? KtClassOrObject
+        }
+        return actual.ifEmpty { listOf(null) } + klass
+    }
 
     /** The compilation of the analysed code, searched once for all its files, or null when the code is not in a source module. */
     @OptIn(KaExperimentalApi::class)
@@ -86,16 +108,6 @@ internal class ScreenContracts(
             .filter { isComposable(it) }
             .flatMap { function -> linksOf(function).contracts.map { it.id }.distinct().map { it to function } }
             .groupBy({ (id, _) -> id }, { (_, function) -> function })
-
-    private fun KaSession.supertypesOf(klass: KtClassOrObject): List<KaType> =
-        klass.superTypeListEntries.mapNotNull { it.typeReference?.type }.flatMap { it.withSupertypes(this) }
-
-    /** Whether something besides [component] implements [contract], also an interface or an abstract class that others can build on. */
-    fun KaSession.hasOtherImplementation(contract: ScreenContract, component: KtClass, compilation: ScreenCompilation): Boolean =
-        compilation.implementations(contract).any {
-            // An `actual` class is the same class as its `expect` one.
-            it.getClassId() != component.getClassId() && !testDoubles.run { isTestDouble(it, contract) }
-        }
 
     /** Whether [klass] wraps another implementation, as in `CheckoutScreen by screen`. */
     private fun KaSession.isDecorator(klass: KtClassOrObject, contract: ScreenContract): Boolean =
@@ -119,7 +131,7 @@ internal class ScreenContracts(
         val id = symbol.classId ?: return null
         val name = id.shortClassName.asString()
         // `Screen` alone names no feature.
-        val suffix = contractSuffixes.filter { name.length > it.length && name.endsWith(it) }.maxByOrNull { it.length } ?: return null
+        val suffix = contractSuffixes.filter { name.hasPrefixBefore(it) }.maxByOrNull { it.length } ?: return null
         if (symbol.classKind != KaClassKind.INTERFACE || symbol.modality == KaSymbolModality.SEALED) return null
         return ScreenContract(id, name.removeSuffix(suffix), symbol.psi as? KtClass)
     }

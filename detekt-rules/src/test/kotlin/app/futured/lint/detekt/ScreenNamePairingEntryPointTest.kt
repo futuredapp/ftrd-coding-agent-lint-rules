@@ -86,7 +86,7 @@ class ScreenNamePairingEntryPointTest {
 
     @Test
     fun `stays silent when several candidates exist and none matches`() {
-        val second = file("@Composable fun CheckoutContent(screen: CheckoutScreen) = Unit")
+        val second = file("@Composable fun GiftScreenUi(screen: CheckoutScreen) = Unit")
 
         assertThat(lintScreenNames(misnamed, CHECKOUT_SCREEN, second)).isEmpty()
     }
@@ -94,14 +94,14 @@ class ScreenNamePairingEntryPointTest {
     @ParameterizedTest
     @ValueSource(
         strings = [
-            "@Composable private fun CheckoutHeader(screen: CheckoutScreen) = Unit",
-            "@PreviewLightDark @Composable fun Showcase(screen: CheckoutScreen) = Unit",
-            "@Composable fun Showcase(@PreviewParameter screen: CheckoutScreen) = Unit",
-            "@Composable fun MockCheckout(screen: CheckoutScreen) = Unit",
-            "@Composable fun ScreenScaffold(screen: CheckoutScreen, content: @Composable () -> Unit) = Unit",
-            "@Composable fun ScreenScaffold(screen: CheckoutScreen, topBar: (@Composable () -> Unit)?) = Unit",
-            "@Composable fun rememberTitle(screen: CheckoutScreen): String = screen.toString()",
-            "fun track(screen: CheckoutScreen) = Unit",
+            "@Composable private fun TopScreenUi(screen: CheckoutScreen) = Unit",
+            "@PreviewLightDark @Composable fun ShowScreenUi(screen: CheckoutScreen) = Unit",
+            "@Composable fun ShowScreenUi(@PreviewParameter screen: CheckoutScreen) = Unit",
+            "@Composable fun MockCheckoutScreenUi(screen: CheckoutScreen) = Unit",
+            "@Composable fun BoxScreenUi(screen: CheckoutScreen, content: @Composable () -> Unit) = Unit",
+            "@Composable fun BoxScreenUi(screen: CheckoutScreen, topBar: (@Composable () -> Unit)?) = Unit",
+            "@Composable fun TitleScreenUi(screen: CheckoutScreen): String = screen.toString()",
+            "fun TrackScreenUi(screen: CheckoutScreen) = Unit",
         ],
     )
     fun `does not take other roles for an entry point`(other: String) {
@@ -112,22 +112,22 @@ class ScreenNamePairingEntryPointTest {
     @ParameterizedTest
     @ValueSource(
         strings = [
-            "@Composable fun String.Payment(screen: CheckoutScreen) = Unit",
-            "@Composable fun Payment(screen: CheckoutScreen?) = Unit",
-            "@Composable fun <T> Payment(screen: CheckoutScreen, item: T? = null) = Unit",
-            "@Composable fun Payment(screen: CheckoutScreen, title: String) = Unit",
-            "class Holder {\n    @Composable fun Payment(screen: CheckoutScreen) = Unit\n}",
-            "interface CartScreen\n\n@Composable fun Host(screen: CheckoutScreen, cart: CartScreen) = Unit",
-            "@Composable fun Pager(vararg screens: CheckoutScreen) = Unit",
-            "@Composable fun Pager(screens: List<CheckoutScreen>) = Unit",
-            "@Composable fun Transition(from: CheckoutScreen, to: CheckoutScreen) = Unit",
-            "@Composable fun CheckoutScreen.Render() = Unit",
-            "@Composable fun <T : CheckoutScreen> Render(screen: T) = Unit",
-            "@Composable fun Banner(screen: CheckoutScreen? = null) = Unit",
-            "class Look { class Modifier }\n\n@Composable fun Header(screen: CheckoutScreen, mode: Look.Modifier) = Unit",
+            "@Composable fun String.GiftScreenUi(screen: CheckoutScreen) = Unit",
+            "@Composable fun GiftScreenUi(screen: CheckoutScreen?) = Unit",
+            "@Composable fun <T> GiftScreenUi(screen: CheckoutScreen, item: T? = null) = Unit",
+            "@Composable fun GiftScreenUi(screen: CheckoutScreen, title: String) = Unit",
+            "class Holder {\n    @Composable fun GiftScreenUi(screen: CheckoutScreen) = Unit\n}",
+            "interface CartScreen\n\n@Composable fun HostScreenUi(screen: CheckoutScreen, cart: CartScreen) = Unit",
+            "@Composable fun PageScreenUi(vararg screens: CheckoutScreen) = Unit",
+            "@Composable fun PageScreenUi(screens: List<CheckoutScreen>) = Unit",
+            "@Composable fun TransitionScreenUi(from: CheckoutScreen, to: CheckoutScreen) = Unit",
+            "@Composable fun CheckoutScreen.RenderScreenUi() = Unit",
+            "@Composable fun <T : CheckoutScreen> RenderScreenUi(screen: T) = Unit",
+            "@Composable fun BannerScreenUi(screen: CheckoutScreen? = null) = Unit",
+            "class Look { class Modifier }\n\n@Composable fun TopScreenUi(screen: CheckoutScreen, mode: Look.Modifier) = Unit",
         ],
     )
-    fun `stays silent when a composable may be a child or the entry point`(unclear: String) {
+    fun `stays silent when a composable with the suffix may be a host or a child`(unclear: String) {
         assertThat(lintScreenNames(file(unclear), CHECKOUT_SCREEN)).isEmpty()
         assertThat(lintScreenNames(misnamed, CHECKOUT_SCREEN, file(unclear))).isEmpty()
     }
@@ -158,7 +158,7 @@ class ScreenNamePairingEntryPointTest {
             |
             |$destinations
             |
-            |@Composable fun TabBar(selected: $name) = Unit
+            |@Composable fun TabBarScreenUi(selected: $name) = Unit
         """.trimMargin()
 
         assertThat(lintScreenNames(code)).isEmpty()
@@ -206,7 +206,10 @@ class ScreenNamePairingEntryPointTest {
         val suffix = TestConfig("entryPointSuffixes" to listOf("View"))
         val alias = TestConfig("aliases" to listOf("shop.checkout.CheckoutScreen=PaymentScreenUi"))
 
-        assertThat(lintScreenNames(misnamed, CHECKOUT_SCREEN, config = suffix).single().message).contains("its name is not CheckoutView.")
+        val view = file("@Composable fun PaymentView(screen: CheckoutScreen) = Unit")
+
+        assertThat(lintScreenNames(view, CHECKOUT_SCREEN, config = suffix).single().message).contains("its name is not CheckoutView.")
+        assertThat(lintScreenNames(misnamed, CHECKOUT_SCREEN, config = suffix)).isEmpty()
         assertThat(lintScreenNames(misnamed, CHECKOUT_SCREEN, config = alias)).isEmpty()
     }
 
@@ -236,13 +239,13 @@ class ScreenNamePairingEntryPointTest {
     @ParameterizedTest
     @ValueSource(
         strings = [
-            "typealias Content = @Composable () -> Unit\n\n@Composable fun Frame(screen: CheckoutScreen, content: Content = {}) = Unit",
-            "typealias Content = @Composable () -> Unit\n\n@Composable fun Frame(screen: CheckoutScreen, content: Content?) = Unit",
-            "@Composable fun Frame(screen: CheckoutScreen, content: @Ui () -> Unit = {}) = Unit",
-            "@DayNight @Composable fun Showcase(screen: CheckoutScreen) = Unit",
-            "@DayNight annotation class Themes\n\n@Themes @Composable fun Showcase(screen: CheckoutScreen) = Unit",
-            "@Preview annotation class Themes\n\n@Themes @Composable fun Showcase(screen: CheckoutScreen) = Unit",
-            "@Composable fun Showcase(@Sample screen: CheckoutScreen) = Unit",
+            "typealias Content = @Composable () -> Unit\n\n@Composable fun BoxScreenUi(s: CheckoutScreen, content: Content = {}) = Unit",
+            "typealias Content = @Composable () -> Unit\n\n@Composable fun BoxScreenUi(screen: CheckoutScreen, content: Content?) = Unit",
+            "@Composable fun BoxScreenUi(screen: CheckoutScreen, content: @Ui () -> Unit = {}) = Unit",
+            "@DayNight @Composable fun ShowScreenUi(screen: CheckoutScreen) = Unit",
+            "@DayNight annotation class Themes\n\n@Themes @Composable fun ShowScreenUi(screen: CheckoutScreen) = Unit",
+            "@Preview annotation class Themes\n\n@Themes @Composable fun ShowScreenUi(screen: CheckoutScreen) = Unit",
+            "@Composable fun ShowScreenUi(@Sample screen: CheckoutScreen) = Unit",
         ],
     )
     fun `knows scaffolds and previews by their types, not by their names`(other: String) {
@@ -273,10 +276,10 @@ class ScreenNamePairingEntryPointTest {
     @ParameterizedTest
     @ValueSource(
         strings = [
-            "@Composable fun Header(screen: CheckoutScreen, cart: Cart? = null) = Unit",
-            "@Composable fun Header(screen: CheckoutScreen) = GeneratedUi(screen)",
-            "@Generated @Composable fun Header(screen: CheckoutScreen) = Unit",
-            "@Composable fun Render(screen: CheckoutScreen) = GeneratedUi(screen)\n\n@Composable fun Header(screen: CheckoutScreen) = Unit",
+            "@Composable fun TopScreenUi(screen: CheckoutScreen, cart: Cart? = null) = Unit",
+            "@Composable fun TopScreenUi(screen: CheckoutScreen) = GeneratedUi(screen)",
+            "@Generated @Composable fun TopScreenUi(screen: CheckoutScreen) = Unit",
+            "@Composable fun BoxScreenUi(s: CheckoutScreen) = GeneratedUi(s)\n\n@Composable fun TopScreenUi(s: CheckoutScreen) = Unit",
         ],
     )
     fun `stays silent when a type of a candidate does not resolve`(declarations: String) {
@@ -300,7 +303,7 @@ class ScreenNamePairingEntryPointTest {
                 package shop.widget
 
                 $comment
-                @androidx.compose.runtime.Composable fun Widget(screen: MissingScreen) = Unit
+                @androidx.compose.runtime.Composable fun WidgetScreenUi(screen: MissingScreen) = Unit
             """
 
             assertThat(lintScreenNames(misnamed, CHECKOUT_SCREEN, widget, allowMissingTypes = true)).hasSize(1)
@@ -320,7 +323,7 @@ class ScreenNamePairingEntryPointTest {
     @Test
     fun `counts a candidate through an alias in a file that never names the contract`() {
         val alias = "package shop.checkout\n\ntypealias Contract = CheckoutScreen"
-        val second = "@androidx.compose.runtime.Composable fun Second(screen: shop.checkout.Contract) = Unit"
+        val second = "@androidx.compose.runtime.Composable fun SecondScreenUi(screen: shop.checkout.Contract) = Unit"
 
         assertThat(lintScreenNames(misnamed, CHECKOUT_SCREEN, alias)).hasSize(1)
         assertThat(lintScreenNames(misnamed, CHECKOUT_SCREEN, alias, second)).isEmpty()
@@ -336,79 +339,15 @@ class ScreenNamePairingEntryPointTest {
     @Test
     fun `gives overloads for two contracts two stable identities`() {
         fun details(extra: String) = file(
-            "@Composable fun Details(screen: CheckoutScreen$extra) = Unit",
-            "@Composable fun Details(screen: shop.cart.CartScreen$extra) = Unit",
+            "@Composable fun DetailsScreenUi(screen: CheckoutScreen$extra) = Unit",
+            "@Composable fun DetailsScreenUi(screen: shop.cart.CartScreen$extra) = Unit",
         )
 
         val identities = lintScreenNames(details(""), CHECKOUT_SCREEN, CART_SCREEN).map { it.entity.signature }
 
-        assertThat(identities).containsExactly("Details(shop.checkout.CheckoutScreen)", "Details(shop.cart.CartScreen)")
+        assertThat(identities).containsExactly("DetailsScreenUi(shop.checkout.CheckoutScreen)", "DetailsScreenUi(shop.cart.CartScreen)")
         assertThat(lintScreenNames(details(", onClose: () -> Unit"), CHECKOUT_SCREEN, CART_SCREEN).map { it.entity.signature })
             .isEqualTo(identities)
-    }
-
-    @ParameterizedTest
-    @ValueSource(
-        strings = [
-            "@Composable private fun Route(screen: CheckoutScreen) { PaymentScreenUi(screen) }",
-            "@Composable fun Frame(screen: CheckoutScreen, content: @Composable () -> Unit) { PaymentScreenUi(screen); content() }",
-            "@Composable private fun Route(screen: CheckoutScreen) { Box { PaymentScreenUi(screen) } }",
-            "@Composable private fun Route(screen: CheckoutScreen) { Slots(top = { PaymentScreenUi(screen) }) }",
-            "@Composable private fun Route(screen: CheckoutScreen) = PaymentScreenUi(screen)",
-            "@Composable fun rememberPayment(screen: CheckoutScreen): Int { PaymentScreenUi(screen); return 1 }",
-            "@Composable private fun Route(screen: CheckoutScreen) { Renamed(screen) }",
-            "@Composable private fun Outer(screen: CheckoutScreen) { Inner(screen) }\n\n" +
-                "@Composable private fun Inner(screen: CheckoutScreen) { PaymentScreenUi(screen) }",
-        ],
-    )
-    fun `takes a composable for a child when another one with the contract calls it`(caller: String) {
-        val callers = """
-            |package shop.route
-            |
-            |import androidx.compose.runtime.Composable
-            |import shop.android.PaymentScreenUi
-            |import shop.android.PaymentScreenUi as Renamed
-            |import shop.checkout.CheckoutScreen
-            |
-            |@Composable fun Box(content: @Composable () -> Unit) = content()
-            |
-            |@Composable fun Slots(top: @Composable () -> Unit) = top()
-            |
-            |$caller
-        """.trimMargin()
-
-        assertThat(lintScreenNames(misnamed, CHECKOUT_SCREEN, callers)).isEmpty()
-    }
-
-    @ParameterizedTest
-    @ValueSource(
-        strings = [
-            // The normal layout: the entry point calls its private children.
-            "@Composable fun PaymentScreenUi(screen: CheckoutScreen) { Content(screen) }\n\n" +
-                "@Composable private fun Content(screen: CheckoutScreen) = Unit",
-            // Recursion, directly and through the children.
-            "@Composable fun PaymentScreenUi(screen: CheckoutScreen) { PaymentScreenUi(screen) }",
-            "@Composable fun PaymentScreenUi(screen: CheckoutScreen) { Content(screen) }\n\n" +
-                "@Composable private fun Content(screen: CheckoutScreen) { PaymentScreenUi(screen) }",
-            "@Composable fun PaymentScreenUi(screen: CheckoutScreen) { Content(screen) }\n\n" +
-                "@Composable private fun Content(screen: CheckoutScreen) { Footer(screen) }; " +
-                "@Composable private fun Footer(screen: CheckoutScreen) { PaymentScreenUi(screen) }",
-            // A preview shows the entry point, it is not its parent.
-            "@Composable fun PaymentScreenUi(screen: CheckoutScreen) = Unit\n\n" +
-                "@PreviewLightDark @Composable private fun Showcase(screen: CheckoutScreen) { PaymentScreenUi(screen) }",
-            "@Composable fun PaymentScreenUi(screen: CheckoutScreen) = Unit\n\n" +
-                "@Composable fun FakeRoute(screen: CheckoutScreen) { PaymentScreenUi(screen) }",
-            // Another function with the same name.
-            "@Composable fun PaymentScreenUi(screen: CheckoutScreen) = Unit\n\n" +
-                "@Composable fun PaymentScreenUi(title: String) = Unit; " +
-                "@Composable private fun Content(screen: CheckoutScreen) { PaymentScreenUi(screen.toString()) }",
-            // A host without the contract in its signature is where an entry point belongs.
-            "@Composable fun PaymentScreenUi(screen: CheckoutScreen) = Unit\n\n" +
-                "@Composable fun Navigation(create: () -> CheckoutScreen) { PaymentScreenUi(create()) }",
-        ],
-    )
-    fun `reports an entry point that only its own children, a preview or a host call`(declarations: String) {
-        assertThat(lintScreenNames(file(declarations), CHECKOUT_SCREEN)).hasSize(1)
     }
 
     @Test
@@ -422,9 +361,9 @@ class ScreenNamePairingEntryPointTest {
     @ParameterizedTest
     @ValueSource(
         strings = [
-            "typealias Pages = List<CheckoutScreen>; @Composable fun Pager(screens: Pages = emptyList()) = Unit",
-            "interface State<T>; @Composable fun Pager(screen: State<CheckoutScreen>? = null) = Unit",
-            "class CheckoutComponent : CheckoutScreen; @Composable fun Pager(screen: CheckoutComponent = CheckoutComponent()) = Unit",
+            "typealias Pages = List<CheckoutScreen>; @Composable fun PageScreenUi(screens: Pages = emptyList()) = Unit",
+            "interface State<T>; @Composable fun PageScreenUi(screen: State<CheckoutScreen>? = null) = Unit",
+            "class CheckoutComponent : CheckoutScreen; @Composable fun PageScreenUi(s: CheckoutComponent = CheckoutComponent()) = Unit",
         ],
     )
     fun `needs one direct parameter of the contract itself`(declarations: String) {
@@ -433,66 +372,10 @@ class ScreenNamePairingEntryPointTest {
         assertThat(lintScreenNames(file(declarations), contract)).isEmpty()
     }
 
-    @ParameterizedTest
-    @ValueSource(
-        strings = [
-            "@Composable fun GuestScreenUi(screen: GuestScreen) { Header(screen) }",
-            "@Composable fun GuestScreen.Render() { Header(this) }",
-            "@Composable fun <T : GuestScreen> Render(screen: T) { Header(screen) }",
-        ],
-    )
-    fun `takes a parent with a more specific contract for a parent`(parent: String) {
-        val header = "@Composable fun Header(screen: CheckoutScreen) = Unit"
-
-        assertThat(lintScreenNames(file("interface GuestScreen : CheckoutScreen", header, parent), CHECKOUT_SCREEN)).isEmpty()
-    }
-
-    @ParameterizedTest
-    @ValueSource(
-        strings = [
-            "private val Route: @Composable (CheckoutScreen) -> Unit = { Header(it) }",
-            "typealias Content = @Composable (CheckoutScreen) -> Unit; private val Route: Content = { Header(it) }",
-            "private val Route: @Composable CheckoutScreen.() -> Unit = { Header(this) }",
-            "private val Route: @Composable (CheckoutScreen) -> Unit get() = { Header(it) }",
-            "private val Route = @Composable { screen: CheckoutScreen -> Header(screen) }",
-            "interface GuestScreen : CheckoutScreen; private val Route: @Composable (GuestScreen) -> Unit = { Header(it) }",
-            "@Composable fun Frame(content: @Composable (CheckoutScreen) -> Unit = { Header(it) }) = Unit",
-            "private fun route(): @Composable (CheckoutScreen) -> Unit = { Header(it) }",
-        ],
-    )
-    fun `takes a composable lambda with the contract for a parent`(parent: String) {
-        val header = "@Composable fun Header(screen: CheckoutScreen) = Unit"
-
-        assertThat(lintScreenNames(file(header, parent), CHECKOUT_SCREEN)).isEmpty()
-    }
-
-    @ParameterizedTest
-    @ValueSource(
-        strings = [
-            "class Child(val screen: CheckoutScreen); @Composable fun Navigation(child: Child) { PaymentScreenUi(child.screen) }",
-            "class Child(val screen: CheckoutScreen); @Composable fun Host(child: Child) { child.screen.let { PaymentScreenUi(it) } }",
-            "class Child(val screen: CheckoutScreen); val Navigation: @Composable (Child) -> Unit = { PaymentScreenUi(it.screen) }",
-            "val PreviewRoute: @Composable (CheckoutScreen) -> Unit = { PaymentScreenUi(it) }",
-        ],
-    )
-    fun `reports an entry point that a navigation host or its own lambda calls`(caller: String) {
-        val entryPoint = "@Composable fun PaymentScreenUi(screen: CheckoutScreen) = Unit"
-
-        assertThat(lintScreenNames(file(entryPoint, caller), CHECKOUT_SCREEN)).hasSize(1)
-    }
-
-    @Test
-    fun `takes a lambda that the entry point calls for its child`() {
-        val entryPoint = "@Composable fun PaymentScreenUi(screen: CheckoutScreen) { Content(screen) }"
-        val content = "private val Content: @Composable (CheckoutScreen) -> Unit = { PaymentScreenUi(it) }"
-
-        assertThat(lintScreenNames(file(entryPoint, content), CHECKOUT_SCREEN)).hasSize(1)
-    }
-
     @Test
     fun `takes a nullable Unit for a value`() {
         val sale = file("interface SaleScreen { val title: String? }")
-        val banner = "@Composable fun Label(text: String) = Unit; @Composable fun Banner(s: SaleScreen) = s.title?.let { Label(it) }"
+        val banner = "@Composable fun Label(s: String) = Unit; @Composable fun BoxScreenUi(s: SaleScreen) = s.title?.let { Label(it) }"
 
         assertThat(lintScreenNames(file(banner), CHECKOUT_SCREEN, sale)).isEmpty()
     }
@@ -500,11 +383,11 @@ class ScreenNamePairingEntryPointTest {
     @ParameterizedTest
     @ValueSource(
         strings = [
-            "@Missing annotation class Phones; @Phones @Composable fun Showcase(screen: CheckoutScreen) = Unit",
-            "@Missing annotation class A; @A annotation class Phones; @Phones @Composable fun Show(screen: CheckoutScreen) = Unit",
-            "@Composable fun Frame(screen: CheckoutScreen, content: @Ui () -> Unit) = Unit",
-            "typealias Slot = @Ui () -> Unit; @Composable fun Frame(screen: CheckoutScreen, content: Slot) = Unit",
-            "typealias Slot = @Ui () -> Unit; typealias Top = Slot; @Composable fun Frame(screen: CheckoutScreen, content: Top?) = Unit",
+            "@Missing annotation class Phones; @Phones @Composable fun ShowScreenUi(screen: CheckoutScreen) = Unit",
+            "@Missing annotation class A; @A annotation class Phones; @Phones @Composable fun ShowScreenUi(screen: CheckoutScreen) = Unit",
+            "@Composable fun BoxScreenUi(screen: CheckoutScreen, content: @Ui () -> Unit) = Unit",
+            "typealias Slot = @Ui () -> Unit; @Composable fun BoxScreenUi(screen: CheckoutScreen, content: Slot) = Unit",
+            "typealias Slot = @Ui () -> Unit; typealias Top = Slot; @Composable fun BoxScreenUi(s: CheckoutScreen, content: Top?) = Unit",
         ],
     )
     fun `stays silent when an annotation in a signature may be a preview or a slot`(declarations: String) {
@@ -519,5 +402,59 @@ class ScreenNamePairingEntryPointTest {
 
         assertThat(lintScreenNames(file(contracts, first, second), CHECKOUT_SCREEN).map { it.entity.signature })
             .containsExactly("PaymentScreenUi(shop.android.B.OrderScreen)")
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+        strings = [
+            // Nothing calls it.
+            "",
+            "@Composable private fun Route(screen: CheckoutScreen) { NAME(screen) }",
+            "interface GuestScreen : CheckoutScreen; @Composable fun GuestScreenUi(screen: GuestScreen) { NAME(screen) }",
+            "private val Route: @Composable (CheckoutScreen) -> Unit = { NAME(it) }",
+            "@Composable inline fun <T> Frame(value: T, content: @Composable (T) -> Unit) = content(value); " +
+                "@Composable fun Route(create: () -> CheckoutScreen) { Frame(create()) { NAME(it) } }",
+            "abstract class Page : CheckoutScreen { @Composable fun Render() { NAME(this) } }",
+            "fun page(screen: CheckoutScreen): @Composable () -> Unit = { NAME(screen) }",
+            "@Missing @Composable fun Route(screen: CheckoutScreen) { NAME(screen) }",
+        ],
+    )
+    fun `never reports a composable without the suffix, whoever calls it`(caller: String) {
+        listOf("Header", "CheckoutView", "ScreenUi").forEach { name ->
+            val code = file("@Composable fun $name(screen: CheckoutScreen) = Unit", caller.replace("NAME", name))
+
+            assertThat(lintScreenNames(code, CHECKOUT_SCREEN, allowMissingTypes = true)).isEmpty()
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+        strings = [
+            "@Composable fun Header(screen: CheckoutScreen) = Unit",
+            "@Composable fun CheckoutView(screen: CheckoutScreen) { PaymentScreenUi(screen) }",
+            "@Composable fun Pager(screens: List<CheckoutScreen>) = Unit",
+            "@Composable fun Navigation(create: () -> CheckoutScreen) { PaymentScreenUi(create()) }",
+        ],
+    )
+    fun `reports a wrong entry point next to composables without the suffix`(other: String) {
+        assertThat(lintScreenNames(misnamed, CHECKOUT_SCREEN, file(other))).hasSize(1)
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["object Sample : TabScreen", "data class Sample(val id: Int) : TabScreen"])
+    fun `does not take sample data for a destination`(sample: String) {
+        val provider = "class Tabs : PreviewParameterProvider<TabScreen> { $sample }"
+        val entryPoint = "@Composable fun PaymentScreenUi(screen: TabScreen) = Unit"
+
+        assertThat(lintScreenNames(file("interface TabScreen", provider, entryPoint), CHECKOUT_SCREEN)).hasSize(1)
+        assertThat(lintScreenNames(file("interface TabScreen", sample, entryPoint), CHECKOUT_SCREEN)).isEmpty()
+    }
+
+    @Test
+    fun `counts the name of a suppressed entry point as taken`() {
+        val owner = "@Composable fun CheckoutScreenUi(screen: shop.cart.CartScreen) = Unit"
+
+        assertThat(lintScreenNames(misnamed, CHECKOUT_SCREEN, CART_SCREEN, file(owner))).hasSize(1)
+        assertThat(lintScreenNames(misnamed, CHECKOUT_SCREEN, CART_SCREEN, file("""@Suppress("ScreenNamePairing") $owner"""))).isEmpty()
     }
 }

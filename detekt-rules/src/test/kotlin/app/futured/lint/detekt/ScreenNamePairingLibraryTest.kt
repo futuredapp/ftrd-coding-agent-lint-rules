@@ -23,8 +23,8 @@ class ScreenNamePairingLibraryTest {
         // Its preview is an object, which says nothing about the contract.
         "OfferScreen, DealScreenUi, 1",
         // Objects implement these two, in the package and in the interface: they list destinations.
-        "PanelScreen, SidePanel, 0",
-        "MenuScreen, SideMenu, 0",
+        "PanelScreen, SidePanelScreenUi, 0",
+        "MenuScreen, SideMenuScreenUi, 0",
     )
     fun `checks the entry point of a compiled contract`(contract: String, entryPoint: String, findings: Int) {
         val code = """

@@ -33,6 +33,8 @@ private val COMPOSE_PREVIEW = """
     annotation class PreviewLightDark
 
     annotation class PreviewParameter
+
+    interface PreviewParameterProvider<T>
 """.trimIndent()
 
 internal val CART_SCREEN = """

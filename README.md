@@ -458,6 +458,7 @@ futured:
 ```
 
 `ScreenNamePairing` compares the component and the Android entry composable of a screen with the contract they use, such as `CheckoutScreen`.
+A composable counts as an entry point only when its name ends with one of `entryPointSuffixes`, so `CheckoutView` is never reported by default.
 A project with another naming scheme sets its suffixes.
 A name that differs on purpose is an alias of one contract, written with the contract's fully qualified name:
 

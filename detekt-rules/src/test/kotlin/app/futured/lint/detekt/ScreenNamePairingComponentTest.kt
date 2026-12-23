@@ -520,4 +520,96 @@ class ScreenNamePairingComponentTest {
 
         assertThat(lintScreenNames(code, allowMissingTypes = true)).hasSize(1)
     }
+
+    /** Findings in [declarations] of the package `shop.checkout`, by the name of the class. */
+    private fun namesIn(vararg declarations: String, others: List<String> = emptyList()): List<String> = lintScreenNames(
+        "package shop.checkout; " + declarations.joinToString("; "),
+        "package shop.checkout; interface CheckoutScreen; interface CartScreen",
+        *others.toTypedArray(),
+        allowMissingTypes = true,
+    ).map { it.entity.signature.substringBefore('$') }
+
+    @Test
+    fun `takes a class in a preview parameter provider for sample data`() {
+        val sample = "class Sample : CheckoutScreen"
+        val base = "abstract class Base<T> : androidx.compose.ui.tooling.preview.PreviewParameterProvider<T>"
+        val provider = "$base; class Screens : Base<CheckoutScreen>() { $sample }"
+
+        assertThat(namesIn(provider)).isEmpty()
+        assertThat(namesIn("class PaymentComponent : CheckoutScreen", provider)).containsExactly("PaymentComponent")
+        assertThat(namesIn("class PaymentComponent : CheckoutScreen", "class Screens { $sample }")).isEmpty()
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+        strings = [
+            """@Suppress("ScreenNamePairing") class CheckoutComponent : CartScreen""",
+            """@Suppress("unused", "detekt:ScreenNamePairing") class CheckoutComponent : CartScreen""",
+            """@SuppressWarnings("all") class CheckoutComponent : CartScreen""",
+        ],
+    )
+    fun `counts the name of a suppressed component as taken`(owner: String) {
+        assertThat(namesIn("class PaymentComponent : CheckoutScreen", owner)).isEmpty()
+        assertThat(namesIn("class PaymentComponent : CheckoutScreen", """@Suppress("unused") class CheckoutComponent : CartScreen"""))
+            .containsExactly("PaymentComponent", "CheckoutComponent")
+    }
+
+    @Test
+    fun `counts a name as taken when the suppression is around its owner`() {
+        val file = """
+            @file:Suppress("ScreenNamePairing")
+            package shop.checkout
+
+            class CheckoutComponent : CartScreen
+        """
+        val sibling = """@Suppress("ScreenNamePairing") class CheckoutComponent : CartScreen"""
+
+        assertThat(namesIn("class PaymentComponent : CheckoutScreen", others = listOf(file))).isEmpty()
+        assertThat(namesIn("class Group { class PaymentComponent : CheckoutScreen; $sibling }")).isEmpty()
+    }
+
+    @Test
+    fun `stays silent when two components need the same name`() {
+        val contracts = listOf("package guest; interface OrderScreen", "package member; interface OrderScreen")
+        val guest = "class GuestComponent : guest.OrderScreen"
+        val member = "class MemberComponent : member.OrderScreen"
+
+        assertThat(namesIn(guest, member, others = contracts)).isEmpty()
+        assertThat(namesIn(guest, "class Group { $member }", others = contracts)).containsExactly("GuestComponent", "Group.MemberComponent")
+        // Only one of them moves.
+        assertThat(namesIn(guest, """@Suppress("ScreenNamePairing") $member""", others = contracts)).containsExactly("GuestComponent")
+        assertThat(namesIn(guest, member, "class Second : member.OrderScreen", others = contracts)).containsExactly("GuestComponent")
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+        strings = [
+            "actual class Group { actual class PaymentComponent : CheckoutScreen, CartScreen }",
+            "actual class Group { actual class PaymentComponent(screen: CheckoutScreen) : CheckoutScreen by screen }",
+            "class Real { class PaymentComponent : CheckoutScreen, CartScreen }; actual typealias Group = Real",
+        ],
+    )
+    fun `looks at the actual part of a class in an expect class`(actual: String) {
+        val expect = "expect class Group { class PaymentComponent : CheckoutScreen }"
+        fun lint(other: String) = namesIn(expect, others = listOf("package shop.checkout; $other"))
+
+        assertThat(lint("actual class Group { actual class PaymentComponent : CheckoutScreen }")).containsExactly("Group.PaymentComponent")
+        assertThat(lint(actual)).isEmpty()
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+        strings = [
+            "class Real : CheckoutScreen, CartScreen; actual typealias PaymentComponent = Real",
+            "class Real(screen: CheckoutScreen) : CheckoutScreen by screen; actual typealias PaymentComponent = Real",
+            "actual typealias PaymentComponent = Missing",
+        ],
+    )
+    fun `follows an actual type alias to its class`(actual: String) {
+        fun lint(other: String) =
+            namesIn("expect class PaymentComponent : CheckoutScreen", others = listOf("package shop.checkout; $other"))
+
+        assertThat(lint("class Real : CheckoutScreen; actual typealias PaymentComponent = Real")).containsExactly("PaymentComponent")
+        assertThat(lint(actual)).isEmpty()
+    }
 }
