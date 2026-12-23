@@ -1,9 +1,12 @@
 package app.futured.lint.detekt
 
 import app.futured.lint.detekt.layout.withoutClasspath
+import dev.detekt.test.TestConfig
 import org.assertj.core.api.Assertions.assertThat
 import org.jetbrains.kotlin.config.LanguageVersionSettingsImpl
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import kotlin.random.Random
 
 /**
@@ -74,6 +77,48 @@ class PrintedFixTest {
             assertKeepsMembers(originals, classes)
             findings(classes).filterNot { (index, left) -> isInterfaceRegionLeftBehind(classes[index], left.first()) }
                 .map { (index, left) -> "$name, after ${classes[index].lastFix}\n${classes[index]}\n${left.first().message}" }
+        }
+
+        assertThat(leftovers.take(SHOWN)).describedAs("${leftovers.size} in all").isEmpty()
+    }
+
+    /** Like the two tests above, with fewer classes for each combination of switches. */
+    @ParameterizedTest
+    @ValueSource(
+        strings = [
+            "checkInitialization",
+            "checkFunctionOrder",
+            "checkTypePlacement",
+            "checkOverloads",
+            "checkUseCaseEntryPoint",
+            "checkInitialization checkFunctionOrder",
+            "checkInitialization checkTypePlacement",
+            "checkFunctionOrder checkOverloads",
+            "checkFunctionOrder checkTypePlacement checkUseCaseEntryPoint",
+            "checkInitialization checkFunctionOrder checkTypePlacement checkOverloads checkUseCaseEntryPoint",
+        ],
+    )
+    fun `the fixes fit together with a part of the order off, and move nothing because of it`(switches: String) {
+        val off = switches.split(" ").toTypedArray()
+        val originals = Random(SEED).let { random -> List(CLASSES_PER_COMBINATION) { RandomClass(random).fixed() } }
+        val report = findings(originals, *off)
+        assertThat(report).isNotEmpty()
+
+        val leftovers = listOf<(List<Found>) -> List<Found>>({ it }, { it.reversed() }).flatMap { order ->
+            val classes = originals.map { it.copy() }
+            report.forEach { (index, all) ->
+                runCatching { classes[index].apply(order(all)) }
+                    .onFailure { throw AssertionError("${all.joinToString("\n") { it.message }}\n${originals[index]}", it) }
+            }
+            assertKeepsMembers(originals, classes)
+            if ("checkInitialization" in off) {
+                assertThat(classes).allSatisfy { klass ->
+                    assertThat(klass.allMoved.filter { it.isInitialization() || it.startsWith("constructor") })
+                        .describedAs("after ${klass.lastFix}\n$klass").isEmpty()
+                }
+            }
+            findings(classes, *off).filterNot { (index, left) -> isInterfaceRegionLeftBehind(classes[index], left.first()) }
+                .map { (index, left) -> "after ${classes[index].lastFix}\n${classes[index]}\n${left.first().message}" }
         }
 
         assertThat(leftovers.take(SHOWN)).describedAs("${leftovers.size} in all").isEmpty()
@@ -238,12 +283,13 @@ class PrintedFixTest {
         }
     }
 
-    private fun findings(classes: List<FixedClass>): Map<Int, List<Found>> {
+    private fun findings(classes: List<FixedClass>, vararg off: String): Map<Int, List<Found>> {
         val code =
             "$INTERFACES\n" +
                 classes.withIndex().joinToString("\n") { (index, klass) -> "${klass.kind} K$index${klass.supertypes} {\n$klass\n}" }
+        val config = TestConfig(*off.map { it to false }.toTypedArray())
         val starts = code.lines().withIndex().filter { it.value.matches(HEADER) }.map { it.index }
-        return withoutClasspath(code) { file -> ClassMemberOrder().visitFile(file, LanguageVersionSettingsImpl.DEFAULT) }
+        return withoutClasspath(code) { file -> ClassMemberOrder(config).visitFile(file, LanguageVersionSettingsImpl.DEFAULT) }
             .map { finding ->
                 val line = finding.entity.location.source.line - 1
                 val index = starts.indexOfLast { it <= line }
@@ -255,6 +301,7 @@ class PrintedFixTest {
     private companion object {
         const val SEED = 46
         const val CLASSES = 300
+        const val CLASSES_PER_COMBINATION = 60
         const val MAX_ROUNDS = 20
         const val SHOWN = 6
         val HEADER = Regex("(?:enum )?class K\\d+ .*")
@@ -337,6 +384,9 @@ private class FixedClass(
     /** What the fixes of the report have moved so far. */
     private val moved = mutableSetOf<Line>()
 
+    /** The members that any fix has moved. */
+    val allMoved = mutableSetOf<String>()
+
     var hadOneFinding = false
     var lastSignature: String? = null
         private set
@@ -388,6 +438,7 @@ private class FixedClass(
                     lines -= whatMoves.toSet()
                     lines.addAll(putting(), whatMoves)
                     moved += whatMoves
+                    allMoved += whatMoves.map { it.text }
                 }
             }
             source = TARGET.matchEntire(place)?.groupValues?.get(2)?.let { namesIn(it).first() }?.takeIf { it.matches(REGION) }

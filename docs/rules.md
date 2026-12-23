@@ -87,6 +87,29 @@ private fun compact(code: String) = code.replace("-", "")
         - '**/testing/src/commonMain/**'
   ```
 
+A project can switch off a part of the order.
+The rule then ignores that part: it does not report it, and no fix moves anything because of it.
+All switches are on by default:
+
+| Switch in `futured` › `ClassMemberOrder` | What it checks | When it is `false` |
+| --- | --- | --- |
+| `checkInitialization` | Properties, `init` blocks and secondary constructors stand at the top, with nothing else between them | They may stand anywhere, and no fix moves them, not even with the region around them |
+| `checkFunctionOrder` | Public functions, regions of interfaces, internal and protected functions, private functions | Functions and their regions may have any order, but still belong below the properties and above the types |
+| `checkTypePlacement` | Nested types, then the companion object, stand at the end | They may stand anywhere, also between two properties |
+| `checkOverloads` | Overloads stand together | They may stand apart |
+| `checkUseCaseEntryPoint` | `execute`, or `build` in Arkitekt, is the first function of a use case | It counts as an override of an interface outside a region, which this rule does not check |
+
+```yaml
+futured:
+  ClassMemberOrder:
+    # reason: the project groups functions by feature.
+    checkFunctionOrder: false
+```
+
+- The rule always checks the markers and the content of regions, because a region needs both whatever the order is.
+- With `checkFunctionOrder` off, only a function of the same visibility separates two overloads.
+  So a private helper may stand between two public overloads.
+
 ### Konsist
 
 | Rule | Checks |

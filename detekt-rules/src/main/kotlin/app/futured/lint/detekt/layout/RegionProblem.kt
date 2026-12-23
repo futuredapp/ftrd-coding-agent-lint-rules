@@ -19,11 +19,14 @@ internal class RegionProblem(
     val identity: String
         get() = listOf(kind.name.lowercase(), marker.text.trim(), "at", neighbor?.label ?: "the end").joinToString(" ")
 
-    /** The finding message. [scope] names the class or file, `Search` in backticks for example. */
-    fun messageIn(scope: String): String = when (kind) {
+    /**
+     * The finding message. [scope] names the class or file, `Search` in backticks for example.
+     * [helpersNeedRegion] is whether a private helper may stand next to its operation in a region only.
+     */
+    fun messageIn(scope: String, helpersNeedRegion: Boolean = true): String = when (kind) {
         Kind.UNNAMED ->
-            "This region in $scope has no name. " +
-                "Why: a reader finds a group by its name, and only a named one may keep helpers next to their operation. " +
+            "This region in $scope has no name. Why: a reader finds a group by its name" +
+                (if (helpersNeedRegion) ", and only a named one may keep helpers next to their operation" else "") + ". " +
                 "Fix: write `// region <Name>`, or delete this marker and its `// endregion`."
 
         Kind.EMPTY ->
