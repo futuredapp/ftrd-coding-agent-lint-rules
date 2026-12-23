@@ -1,5 +1,14 @@
 futured:
   active: true
+  # The interfaces that make a class a use case with one entry point, by fully qualified name. `*.` stands for the project's package.
+  # Every rule that knows use cases by their type reads this list. `UseCaseShape` matches simple names and has its own.
+  useCaseContracts:
+    - 'app.futured.arkitekt.crusecases.UseCase'
+    - 'app.futured.arkitekt.crusecases.FlowUseCase'
+    - '*.core.usecase.UseCase'
+    - '*.core.usecase.OutcomeUseCase'
+    - '*.core.usecase.FlowUseCase'
+    - '*.core.usecase.OutcomeFlowUseCase'
   UseCaseShape:
     active: true
     useCaseTypes:
@@ -31,3 +40,7 @@ futured:
     # It replaces detekt's complexity>CyclomaticComplexMethod, so each @Suppress written for that rule works on this one too.
     aliases: ['CyclomaticComplexMethod', 'complexity:CyclomaticComplexMethod', 'complexity.CyclomaticComplexMethod']
     allowedComplexity: 14
+  ClassMemberOrder:
+    active: true
+    # Tests, the same folders as in UseCaseShape, then generated code and the copy-paste scaffolds of the KMP template.
+    excludes: ['**/test/**', '**/androidTest/**', '**/commonTest/**', '**/jvmTest/**', '**/androidUnitTest/**', '**/androidInstrumentedTest/**', '**/androidHostTest/**', '**/jsTest/**', '**/webTest/**', '**/iosTest/**', '**/build/generated/**', '**/_template/**']

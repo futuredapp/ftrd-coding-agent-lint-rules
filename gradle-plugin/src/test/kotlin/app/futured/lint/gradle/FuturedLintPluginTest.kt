@@ -518,9 +518,9 @@ class FuturedLintPluginTest {
             class TypeResolutionProbe {
                 private val unused = 1
 
-                private fun unusedFunction() = Unit
-
                 fun many(a: Int, b: Int, c: Int, d: Int, e: Int, f: Int, g: Int) = a + b + c + d + e + f + g * 4242
+
+                private fun unusedFunction() = Unit
             }
         """.trimIndent()
 

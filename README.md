@@ -484,6 +484,24 @@ futured:
 - A baseline entry for `CyclomaticComplexMethod` does not, because a baseline uses the rule's own name.
   Regenerate the baseline when you update, see [Update to a new version](#update-to-a-new-version).
 
+`ClassMemberOrder` knows a use case by its interface, matched by fully qualified name, and wants its `execute` or `build` to be the first function.
+The names are in `useCaseContracts`, directly under `futured`, because every rule that needs them reads the same list.
+It covers Arkitekt and the `core.usecase` package of the KMP template. `*.` at the start stands for the project's package.
+A project with its own contract repeats the list, because it replaces the team's:
+
+```yaml
+futured:
+  useCaseContracts:
+    - '*.core.usecase.UseCase'
+    - '*.core.usecase.OutcomeUseCase'
+    - '*.core.usecase.FlowUseCase'
+    - '*.core.usecase.OutcomeFlowUseCase'
+    # reason: the sync module has its own contract
+    - 'com.example.sync.SyncUseCase'
+```
+
+A simple name such as `UseCase`, or `*.UseCase`, fails detekt, because it also fits unrelated types.
+
 ### Konsist
 
 The rules are test methods of `FuturedArchitectureTests`, so a project overrides them in Kotlin:

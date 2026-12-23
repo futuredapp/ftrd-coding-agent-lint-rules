@@ -28,7 +28,44 @@ Konsist has no rules of its own; every Konsist rule here is a Futured one.
 | [`SuppressWithReason`](../detekt-rules/src/main/kotlin/app/futured/lint/detekt/SuppressWithReason.kt) | Every `@Suppress` has a reason, see [Suppressions and TODOs in the code](../README.md#suppressions-and-todos-in-the-code) |
 | [`ReturnCount`](../detekt-rules/src/main/kotlin/app/futured/lint/detekt/ReturnCount.kt) | A function has at most 2 `return`s. A `?: return` and an `if` without `else` that ends in a `return` don't count when they are directly in the function body or directly in a loop there. Labelled returns inside a lambda don't count either. A changed copy of detekt's `style` › `ReturnCount`, which the team config switches off |
 | [`DecisionComplexMethod`](../detekt-rules/src/main/kotlin/app/futured/lint/detekt/DecisionComplexMethod.kt) | A function has a complexity of at most 14, see [detekt overrides](../README.md#detekt) to change the limit. It replaces detekt's `CyclomaticComplexMethod`, which is off: a `when` table with plain arms costs 1, not 1 per arm, and `?: return` guards, jumps and plain scope functions are free. The KDoc lists every counted point |
+| [`ClassMemberOrder`](../detekt-rules/src/main/kotlin/app/futured/lint/detekt/ClassMemberOrder.kt) | The members of a class, interface or named object have one order, see [below](#classmemberorder) |
 | `ForbiddenComment`, set in the team config | Every TODO and FIXME names its Jira ticket |
+
+#### `ClassMemberOrder`
+
+The order, where empty sections are skipped and nested types follow it too:
+
+1. Properties and `init` blocks, in the order they have
+2. Secondary constructors
+3. The type's own public functions
+4. The regions with the implementation of its interfaces
+5. Internal and protected functions
+6. Private functions
+7. Nested types, such as `Args`
+8. The companion object
+
+A named region may keep private helpers next to their operations, and counts as one block at the position of its first function:
+
+```kotlin
+// region Search
+fun findByName(query: String) = normalize(query)
+private fun normalize(query: String) = query.trim().lowercase()
+
+fun findByCode(code: String) = compact(code)
+private fun compact(code: String) = code.replace("-", "")
+// endregion
+```
+
+- All functions of a region that are not private belong to one section, and the first function is one of them. A region can also hold private helpers only.
+- A region hides nothing else: a property, a nested type or a function of another section in it is still out of place.
+- A region needs a name, at least one declaration and its `// endregion`. A name after `// endregion` must match.
+- Overloads with the same receiver and name stand together.
+- Properties and `init` blocks run from top to bottom, so a function between them moves, not the property.
+- A class whose only interface is a use case contract needs no region. Its `execute`, or `build` in Arkitekt, is the first function.
+  The contracts are in `futured` › `useCaseContracts`, see [detekt overrides](../README.md#detekt).
+- An override of a superclass function counts by its visibility. An override of an interface function outside a region of that interface is not checked.
+- Code that only iOS compiles has no type resolution. There the rule skips overrides whose origin it can't see, and checks the rest.
+- Tests, generated code, scripts and the `_template` scaffolds are not checked.
 
 ### Konsist
 

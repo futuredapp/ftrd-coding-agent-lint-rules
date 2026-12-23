@@ -1,0 +1,165 @@
+package app.futured.lint.detekt.layout
+
+import com.intellij.openapi.util.TextRange
+import com.intellij.psi.PsiComment
+import com.intellij.psi.PsiElement
+import com.intellij.psi.PsiWhiteSpace
+import org.jetbrains.kotlin.kdoc.psi.api.KDoc
+import org.jetbrains.kotlin.lexer.KtTokens
+import org.jetbrains.kotlin.psi.KtDeclaration
+import org.jetbrains.kotlin.psi.KtElement
+import org.jetbrains.kotlin.psi.KtImportList
+import org.jetbrains.kotlin.psi.psiUtil.siblings
+import org.jetbrains.kotlin.psi.psiUtil.startOffset
+import org.jetbrains.kotlin.psi.psiUtil.startOffsetSkippingComments
+
+/**
+ * The declarations between [start] and [end] in one scope.
+ * [name] is empty when the marker has none, which is a [RegionProblem], but the group is still known.
+ */
+internal class Region(
+    val name: String,
+    val start: PsiComment,
+    val end: PsiComment,
+    val nested: List<Region>,
+) {
+    operator fun contains(declaration: KtDeclaration): Boolean =
+        declaration.startOffsetSkippingComments in start.startOffset..end.startOffset
+}
+
+/** The regions of one scope: its outermost regions in source order, and its malformed markers. */
+internal class Regions(
+    val roots: List<Region>,
+    val problems: List<RegionProblem>,
+    private val unknownExtents: List<TextRange>,
+) {
+    /** The regions around [declaration], from the outermost to the innermost one. Empty outside every region. */
+    fun pathTo(declaration: KtDeclaration): List<Region> =
+        generateSequence(roots.find { declaration in it }) { region -> region.nested.find { declaration in it } }.toList()
+
+    /** Whether a marker is missing in a way that a region might also hold [declaration]. */
+    fun isExtentUnknownAt(declaration: KtDeclaration): Boolean =
+        unknownExtents.any { it.contains(declaration.startOffsetSkippingComments) }
+}
+
+/**
+ * Reads the regions of one [scope], a class body or a file.
+ *
+ * A marker is a line comment alone on its line: `// region Name` and `// endregion`, or `//region Name` and `//endregion`,
+ * where the closing marker may repeat the name. The words are in lower case.
+ * It counts only in the scope it stands in: the parser does not look into the declarations of [scope],
+ * so markers in a function body or a nested class, and marker text in strings, KDoc and block comments, are no markers here.
+ *
+ * Known gap: an ordinary comment that starts with the word "region" reads as a marker, as it does in the IDE.
+ */
+internal fun parseRegions(scope: PsiElement): Regions = RegionParser(scope).parse()
+
+private class RegionParser(
+    private val scope: PsiElement,
+) {
+    private val fileText: String by lazy(LazyThreadSafetyMode.NONE) { scope.containingFile.text }
+    private val declarations = scope.children.filterIsInstance<KtDeclaration>()
+    private val open = ArrayDeque<OpenRegion>()
+    private val roots = mutableListOf<Region>()
+    private val problems = mutableListOf<RegionProblem>()
+    private val unknownExtents = mutableListOf<TextRange>()
+
+    fun parse(): Regions {
+        scope.firstChild?.siblings()?.forEach { read(it) }
+        while (open.isNotEmpty()) dropUnclosed(scope.textRange.endOffset)
+        return Regions(roots, problems.sortedBy { it.marker.startOffset }, unknownExtents)
+    }
+
+    private fun read(element: PsiElement) {
+        when (element) {
+            is PsiWhiteSpace -> Unit
+
+            is PsiComment -> readComment(element)
+
+            is KtImportList -> element.firstChild?.siblings()?.forEach { read(it) }
+
+            // The parser of Kotlin puts the comments around a declaration inside it.
+            is KtElement -> if (element.textLength > 0) {
+                element.edgeComments(PsiElement::getFirstChild, forward = true).forEach { readComment(it) }
+                open.lastOrNull()?.hasContent = true
+                element.edgeComments(PsiElement::getLastChild, forward = false).asReversed().forEach { readComment(it) }
+            }
+        }
+    }
+
+    private fun readComment(comment: PsiComment) {
+        if (comment.tokenType != KtTokens.EOL_COMMENT) return
+        val (keyword, name) = MARKER.matchEntire(comment.text)?.destructured ?: return
+        if (!comment.isAloneOnItsLine()) return
+        if (keyword == "region") {
+            open.addLast(OpenRegion(comment, name.trim()))
+        } else {
+            close(comment, name.trim())
+        }
+    }
+
+    private fun PsiComment.isAloneOnItsLine(): Boolean =
+        fileText.substring(fileText.lastIndexOf('\n', startOffset - 1) + 1, startOffset).isBlank()
+
+    private fun close(marker: PsiComment, closingName: String) {
+        if (closingName.isNotEmpty() && open.any { it.name == closingName }) {
+            while (open.last().name != closingName) dropUnclosed(marker.startOffset)
+        }
+        val region = open.removeLastOrNull()
+        if (region == null) {
+            val start = roots.lastOrNull()?.end ?: scope
+            unknownExtents += TextRange(start.startOffset, marker.startOffset)
+            addProblem(RegionProblem.Kind.ORPHANED, marker, regionName = "")
+            return
+        }
+
+        when {
+            region.name.isEmpty() -> addProblem(RegionProblem.Kind.UNNAMED, region.marker, region.name)
+            closingName !in setOf("", region.name) -> addProblem(RegionProblem.Kind.MISMATCHED, marker, region.name, closingName)
+            !region.hasContent && region.nested.isEmpty() -> addProblem(RegionProblem.Kind.EMPTY, region.marker, region.name)
+        }
+        siblingsOfNext() += Region(region.name, region.marker, marker, region.nested)
+        open.lastOrNull()?.hasContent = true
+    }
+
+    /** Drops the innermost open region. The complete regions in it move to the region around it. */
+    private fun dropUnclosed(endOffset: Int) {
+        val region = open.removeLast()
+        unknownExtents += TextRange(region.marker.startOffset, endOffset)
+        addProblem(RegionProblem.Kind.UNCLOSED, region.marker, region.name)
+        siblingsOfNext() += region.nested
+        open.lastOrNull()?.hasContent = true
+    }
+
+    private fun siblingsOfNext(): MutableList<Region> = open.lastOrNull()?.nested ?: roots
+
+    private fun addProblem(kind: RegionProblem.Kind, marker: PsiComment, regionName: String, closingName: String = "") {
+        val neighbor = declarations.find { it.startOffsetSkippingComments > marker.startOffset } ?: declarations.lastOrNull()
+        problems += RegionProblem(kind, marker, regionName, closingName, neighbor)
+    }
+
+    /** The comments before the first, or after the last, token of code in this declaration. */
+    private fun PsiElement.edgeComments(edge: (PsiElement) -> PsiElement?, forward: Boolean): List<PsiComment> {
+        val comments = mutableListOf<PsiComment>()
+        var element = this
+        while (true) {
+            val code = edge(element)?.siblings(forward)?.firstOrNull { child ->
+                if (child is PsiComment && child !is KDoc) comments += child
+                child !is PsiWhiteSpace && child !is PsiComment && child.textLength > 0
+            }
+            element = code ?: return comments
+        }
+    }
+
+    private class OpenRegion(
+        val marker: PsiComment,
+        val name: String,
+    ) {
+        val nested = mutableListOf<Region>()
+        var hasContent = false
+    }
+
+    private companion object {
+        val MARKER = Regex("""//\s*(region|endregion)(\s.*)?""")
+    }
+}
