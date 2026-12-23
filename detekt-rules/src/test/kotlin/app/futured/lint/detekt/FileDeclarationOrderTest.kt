@@ -799,6 +799,27 @@ class FileDeclarationOrderTest {
         }
 
         @Test
+        fun `names a place outside a region that keeps nothing to stand next to`() {
+            val code = """
+                // region Work
+                // region Save
+                interface Main { fun a(): MainArgs? }
+                data class MainArgs(val x: Int)
+                // endregion
+                private fun load(x: Int) = x
+                // endregion
+                fun load(x: String) = x
+                class DefaultMain : Main { override fun a(): MainArgs? = null }
+            """
+            assertMoves(
+                code,
+                "Main.kt",
+                "the region `Work` without `Main` and `MainArgs` below `load(String)`",
+                "`DefaultMain` and `MainArgs` above `load(String)` in this order",
+            )
+        }
+
+        @Test
         fun `an overload does not go between two others that belong together`() {
             val code = """
                 fun find() = 1

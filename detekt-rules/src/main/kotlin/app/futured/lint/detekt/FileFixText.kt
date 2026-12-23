@@ -35,7 +35,7 @@ internal class FileFixText(
     private fun stepWith(node: FileNode, own: Set<FileNode>): Step {
         val siblings = checkNotNull(node.parent).children
         val index = siblings.indexOf(node)
-        val run = siblings.take(index).takeLastWhile { !isAnchor(it) } + siblings.drop(index).takeWhile { !isAnchor(it) }
+        val run = siblings.take(index).takeLastWhile { !target.isAnchor(it) } + siblings.drop(index).takeWhile { !target.isAnchor(it) }
         fun step(anchor: FileNode?, isBelow: Boolean) =
             anchor?.let { stepNextTo(it, run, own, passedBy(node, it, run), isBelow) }
         val above = step(siblings.getOrNull(siblings.indexOf(run.first()) - 1), isBelow = true)
@@ -67,8 +67,6 @@ internal class FileFixText(
         return (between - step.nodes.flatMap { it.declarations }.toSet()).mapNotNull { target.sectionOf(target.tree.nodeOf(it)) }
             .count { if (step == above) it < section else it > section }
     }
-
-    private fun isAnchor(node: FileNode): Boolean = target.placementOf(node) == null && !target.isLeftBehind(node)
 
     /** From the far end of [run] to the [anchor]: what has to stand between them comes along. */
     private fun stepNextTo(anchor: FileNode, run: List<FileNode>, own: Set<FileNode>, passed: List<FileNode>, isBelow: Boolean): Step {

@@ -81,7 +81,7 @@ import org.jetbrains.kotlin.psi.psiUtil.startOffsetSkippingComments
  *
  * The rule runs without type resolution too, in code that only iOS compiles, and checks everything that needs no types there.
  *
- * Known gaps, where the rule stays silent:
+ * Known gaps, where the rule stays silent, apart from the last one:
  * - A function with an annotation that does not resolve, because it may be a preview. An explicit import of `@Composable`
  *   or `@Preview` is enough to tell, and so is its full name in the code.
  * - A class with a supertype that does not resolve, because it may be a preview provider.
@@ -99,6 +99,8 @@ import org.jetbrains.kotlin.psi.psiUtil.startOffsetSkippingComments
  * - The order inside one section, such as arguments before results, and preview providers against previews.
  * - The place of the main composable inside its own region, because the region is the unit.
  * - A template that the file is named after, when no regular type owns it.
+ * - One fix alone that takes a preview into a region of functions. It can make that a region of previews, so the preview
+ *   is reported again. All fixes of the report together leave no finding.
  *
  * detekt's own `MatchingDeclarationName` ignores composables, so do not switch it on next to this rule.
  */

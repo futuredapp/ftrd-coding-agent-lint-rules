@@ -6,6 +6,8 @@ import org.assertj.core.api.Assertions.assertThat
 import org.jetbrains.kotlin.config.LanguageVersionSettingsImpl
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.Arguments
+import org.junit.jupiter.params.provider.MethodSource
 import org.junit.jupiter.params.provider.ValueSource
 import kotlin.random.Random
 
@@ -65,6 +67,15 @@ class FileFixTest {
         }.filterNotNull()
 
         assertThat(failures.take(SHOWN)).describedAs("${failures.size} of $SWITCHED_FILES files").isEmpty()
+    }
+
+    /** Each of them once had a declaration with nothing next to it that a fix could name. */
+    @ParameterizedTest(name = "{0}.kt")
+    @MethodSource("filesWithoutAnchor")
+    fun `finds a place to name when nothing around a declaration stays`(name: String, code: String) {
+        val lines = code.trimIndent().lines()
+        applyAll(lines, name, Random(SEED))
+        follow(FixedFile(lines, name))
     }
 
     @Test
@@ -211,6 +222,58 @@ class FileFixTest {
         )
         val SWITCHES = CATEGORIES.keys.toList()
         const val TRACE = 1_000
+
+        @JvmStatic
+        fun filesWithoutAnchor() = listOf(
+            Arguments.of(
+                "Main",
+                """
+                    // region Work
+                    // region Work
+                    @Preview fun save0(p: P0) = sample()
+                    // endregion
+                    @Preview fun save1(p: P1) = sample()
+                    internal object Samples
+                    // endregion
+                    // region Work
+                    fun help3(p: P3) = 1
+                    @Preview fun save4(p: P4) = sample()
+                    @Preview fun save5(p: P5) = sample()
+                    // endregion
+                    internal fun help7(p: P7) = sample()
+                    @IncludeErrors sealed interface MainTemplate
+                """,
+            ),
+            Arguments.of(
+                "Ui",
+                """
+                    // region Work
+                    // region Save
+                    interface Main { fun a(): MainArgs; fun b(): MainResult }
+                    data class MainArgs(val x: Int)
+                    // endregion
+                    private fun load(p: P5) = 1
+                    // endregion
+                    fun load(p: P15) = 1
+                    class DefaultMain : Main { private fun h() = 1; fun x() = 1 }
+                """,
+            ),
+            Arguments.of(
+                "Things",
+                """
+                    // region Work
+                    // region Main
+                    @Preview fun help0(p: P0) = 1
+                    internal fun load(p: P2) = 1
+                    @Preview private fun find(p: P3) = 1
+                    // endregion
+                    enum class MainResult { ONE }
+                    // endregion
+                    @Preview private fun load(p: P5) = 1
+                    internal object Samples
+                """,
+            ),
+        )
 
         /** Things has no declaration of its name, so there the types have to prove the main one, or nothing does. */
         val NAMES = listOf("Main", "Search", "Ui", "Parts", "Things", "MainTemplate")

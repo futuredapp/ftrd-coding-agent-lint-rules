@@ -95,10 +95,13 @@ internal class FileTarget(
     /** How [node] got its place, or null when it stays. */
     fun placementOf(node: FileNode): Placement? = placements[node]
 
-    /** Whether [node] is still in a moving region until somebody moves that. So nothing can refer to it. */
-    fun isLeftBehind(node: FileNode): Boolean = node.source.any { declaration -> leftBehind.values.any { declaration in it } }
+    /** Whether a fix can say what to move next to [node], because that stays. */
+    fun isAnchor(node: FileNode): Boolean = node !in placements && !isLeftBehind(node)
 
     fun sectionOf(node: FileNode): FileSection? = node.declarations.firstNotNullOfOrNull { sections[it] }
+
+    /** Whether [node] is still in a moving region until somebody moves that. So nothing can refer to it. */
+    private fun isLeftBehind(node: FileNode): Boolean = node.source.any { declaration -> leftBehind.values.any { declaration in it } }
 
     private fun memberOf(function: KtNamedFunction, section: FileSection = checks.sectionOf(FunctionBand.of(function))) =
         FileMember(section, listOf(function), block = FunctionBlock(FunctionBand.of(function), region = null, listOf(function)))
@@ -144,12 +147,19 @@ internal class FileTarget(
         }
     }
 
-    /** When nothing in [region] stays, no fix can say what to move next to there. So those that came go beside it, in the same order. */
+    /**
+     * When nothing in [region] stays, no fix can say what to move next to there. So those that came go beside it, in the same order.
+     * What they stand between is left behind there. The part above the first of them keeps the region, and the rest goes along.
+     */
     private fun emptyWithoutAnchor(region: Region) {
         region.nested.forEach { emptyWithoutAnchor(it) }
+        tree.prune(region.nested)
         val node = tree.nodeOf(region)
-        val content = node.children.toList()
-        if (node.parent != null && content.isNotEmpty() && content.all { it in placements }) node.insertBeside(content, isBelow = false)
+        if (node.parent == null || node.children.any { isAnchor(it) }) return
+
+        val above = node.children.takeWhile { it in placements }
+        node.insertBeside(above, isBelow = false)
+        node.insertBeside(node.children.dropWhile { it !in placements }, isBelow = true)
     }
 
     private fun referenceOf(member: FileMember, index: Map<KtDeclaration, Int>): Int? =
