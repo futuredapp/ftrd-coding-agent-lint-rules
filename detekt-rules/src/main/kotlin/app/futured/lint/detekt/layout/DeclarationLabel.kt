@@ -6,6 +6,7 @@ import org.jetbrains.kotlin.psi.KtFunction
 import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.jetbrains.kotlin.psi.KtObjectDeclaration
 import org.jetbrains.kotlin.psi.KtSecondaryConstructor
+import org.jetbrains.kotlin.psi.KtTypeParameterListOwner
 import org.jetbrains.kotlin.psi.KtTypeReference
 
 /**
@@ -33,7 +34,7 @@ private val KtFunction.parameterTypes: String
     }
 
 /** The bounds of each type parameter, from the parameter itself and from `where`. */
-internal val KtNamedFunction.boundsByTypeParameter: Map<String, List<KtTypeReference>>
+internal val KtTypeParameterListOwner.boundsByTypeParameter: Map<String, List<KtTypeReference>>
     get() = typeParameters.associate { parameter ->
         val constraints = typeConstraints.filter { it.subjectTypeParameterName?.getReferencedName() == parameter.name }
         parameter.name.orEmpty() to listOfNotNull(parameter.extendsBound) + constraints.mapNotNull { it.boundTypeReference }

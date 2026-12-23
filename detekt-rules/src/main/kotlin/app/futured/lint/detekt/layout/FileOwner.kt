@@ -21,6 +21,7 @@ import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.jetbrains.kotlin.psi.KtObjectDeclaration
 import org.jetbrains.kotlin.psi.KtProperty
 import org.jetbrains.kotlin.psi.KtTypeAlias
+import org.jetbrains.kotlin.psi.KtTypeParameterListOwner
 
 /**
  * The declaration a file is about, as far as the declarations prove it.
@@ -30,7 +31,7 @@ internal class FileOwner(
     val main: Set<KtNamedDeclaration> = emptySet(),
     /** The classes and objects in the file that implement [main], when that is an interface. */
     val implementations: Set<KtClassOrObject> = emptySet(),
-    /** Set when the file mixes visible types and its name is not the one of [main]. */
+    /** Set when the name of the file is not the one of [main], and ktlint's `filename` does not say so. */
     val misnamed: Misnamed? = null,
 ) {
     /** [namesake] is the type that the file is named after instead, if any. */
@@ -47,6 +48,9 @@ internal class FileOwner(
  * one interface that a class in the file implements, or one regular class, or else one use case, whose signatures need every other type.
  * When the two disagree, the relation wins only over a type that is clearly a part of the owner:
  * the only implementation, such as `DefaultCatalog` of `Catalog`, or a model, such as `SearchResult` of `Search`.
+ *
+ * A data class proves nothing about the interface it implements, because it can be a model with a shared property.
+ * It counts as the implementation only when the interface is the owner for another reason.
  */
 internal class FileOwnerFinder(
     file: KtFile,
@@ -66,7 +70,7 @@ internal class FileOwnerFinder(
 
     fun find(): FileOwner {
         val namedType = visibleTypes.find { it.name == baseName }
-        val namedFunctions = functions.filter { it.name == baseName && it.receiverTypeReference == null }
+        val namedFunctions = functions.filter { it.name == baseName && (it.receiverTypeReference == null || it in composables) }
         val namedAlias = declarations.find { it is KtTypeAlias && it.isVisible() && it.name == baseName } as KtTypeAlias?
         return when {
             namedFunctions.any { it in composables } ->
@@ -76,10 +80,15 @@ internal class FileOwnerFinder(
 
             namedAlias != null -> FileOwner(setOf(namedAlias))
 
-            composables.isNotEmpty() -> onlyComposable()?.let { FileOwner(setOf(it)) } ?: FileOwner()
-
-            else -> ownerByRelation()?.let { ownerOf(it, namesake = null) } ?: FileOwner()
+            else -> ownerWithoutName()
         }
+    }
+
+    /** A template can have the name of the file, but it is never the main declaration. */
+    private fun ownerWithoutName(): FileOwner {
+        if (composables.isNotEmpty()) return FileOwner(setOfNotNull(onlyComposable()))
+        val namedTemplate = classes.find { roles[it] == ERROR_TEMPLATE && it.isVisible() && it.name == baseName }
+        return ownerByRelation()?.let { ownerOf(it, namedTemplate) } ?: FileOwner()
     }
 
     private fun ownerNamed(named: KtClassOrObject): FileOwner {
@@ -109,12 +118,32 @@ internal class FileOwnerFinder(
         }
     }
 
-    /** With one visible type the name is up to ktlint's `filename`. With more, that rule checks only for PascalCase, and first. */
     private fun ownerOf(type: KtClassOrObject, namesake: KtClassOrObject?): FileOwner {
-        val implementations = if (type.isInterface()) implementationsOf(type) else emptySet()
+        val implementations = if (type.isInterface()) implementationsOf(type).ifEmpty { dataImplementationOf(type) } else emptySet()
         val isPeerOfOthers = implementations.size > 1
-        val isMisnamed = type != namesake && visibleTypes.size > 1 && !isPeerOfOthers && PASCAL_CASE.matches(baseName)
+        val isProven = when {
+            visibleTypes.size > 1 -> true
+            namesake != null -> !type.isModel()
+            else -> isAboutOnly(type) && !isNameUpToKtlint(type)
+        }
+        // ktlint checks for PascalCase, and first.
+        val isMisnamed = type != namesake && isProven && !isPeerOfOthers && PASCAL_CASE.matches(baseName)
         return FileOwner(setOf(type), implementations, if (isMisnamed) FileOwner.Misnamed(type, namesake) else null)
+    }
+
+    /** Whether [type], the only visible one, is no model, and all else that other files can see is functions with it in their signature. */
+    private fun isAboutOnly(type: KtClassOrObject): Boolean {
+        val others = declarations.filterIsInstance<KtNamedDeclaration>().filter { it.isVisible() && it != type }
+        return !type.isModel() && others.isNotEmpty() &&
+            others.all { it is KtNamedFunction && it in functions && type in analyzed(it) { classesInCallable(it) } }
+    }
+
+    /**
+     * ktlint 1.8.0 compares the name of the file with the only visible class when each visible function has the name of that class
+     * in the text of its receiver, or else of its declared return type. Otherwise it checks only for PascalCase.
+     */
+    private fun isNameUpToKtlint(type: KtClassOrObject): Boolean = type is KtClass && functions.all { function ->
+        (function.receiverTypeReference ?: function.typeReference)?.text?.contains(type.name.orEmpty()) == true
     }
 
     /** A composable that returns a value, such as `rememberState()`, is no screen. */
@@ -154,6 +183,18 @@ internal class FileOwnerFinder(
     private fun implementationsOf(contract: KtClassOrObject): Set<KtClassOrObject> =
         classes.filter { !it.isInterface() && !it.isModel() && contract in supertypesOf(it) }.toSet()
 
+    /** A data class or data object can be the implementation too, when it is the only one. More of them are equal types. */
+    private fun dataImplementationOf(contract: KtClassOrObject): Set<KtClassOrObject> =
+        if (contract.isModel()) {
+            emptySet()
+        } else {
+            setOfNotNull(
+                classes.filter {
+                    contract in supertypesOf(it)
+                }.singleOrNull { it.isDataType() },
+            )
+        }
+
     /** Those in this file, also indirect ones. */
     private fun supertypesOf(type: KtClassOrObject): Set<KtClassOrObject> = supertypes.getOrPut(type) {
         if (type.superTypeListEntries.isEmpty()) {
@@ -171,21 +212,34 @@ internal class FileOwnerFinder(
         return found
     }
 
-    private fun signatureTypes(type: KtClassOrObject): Set<KtClassOrObject> = analyzed(type) {
+    private fun signatureTypes(type: KtClassOrObject): Set<KtClassOrObject> = analyzed(type) { classesInSignature(type).toSet() }
+
+    /** Nested types belong to the signature of [type], and so do the bounds of its type parameters. */
+    private fun KaSession.classesInSignature(type: KtClassOrObject): List<KtClassOrObject> {
+        val symbol = type.symbol as? KaClassSymbol
         val parameters = type.primaryConstructorParameters.map { it.symbol.returnType }
-        val members = type.declarations.flatMap { member ->
-            val symbol = member.symbol as? KaCallableSymbol
-            listOfNotNull(symbol?.returnType, symbol?.receiverParameter?.returnType) +
-                (symbol as? KaFunctionSymbol)?.valueParameters.orEmpty().map { it.returnType }
+        val own = (parameters + symbol?.superTypes.orEmpty() + boundsOf(type)).flatMap { classesIn(it) }
+        return own + type.declarations.flatMap { member ->
+            if (member is KtClassOrObject) classesInSignature(member) else classesInCallable(member)
         }
-        val inherited = (type.symbol as? KaClassSymbol)?.superTypes.orEmpty()
-        (parameters + members + inherited).flatMap { classesIn(it) }.toSet()
     }
+
+    private fun KaSession.classesInCallable(declaration: KtDeclaration): List<KtClassOrObject> {
+        val symbol = declaration.symbol as? KaCallableSymbol ?: return emptyList()
+        val parameters = (symbol as? KaFunctionSymbol)?.valueParameters.orEmpty().map { it.returnType }
+        val types = listOfNotNull(symbol.returnType, symbol.receiverParameter?.returnType) + parameters + boundsOf(declaration)
+        return types.flatMap { classesIn(it) }
+    }
+
+    private fun KaSession.boundsOf(declaration: KtDeclaration): List<KaType> =
+        (declaration as? KtTypeParameterListOwner)?.boundsByTypeParameter?.values.orEmpty().flatten().map { it.type }
 
     private fun KaSession.classesIn(type: KaType): List<KtClassOrObject> {
         val expanded = type.fullyExpandedType as? KaClassType ?: return emptyList()
         val arguments = expanded.qualifiers.flatMap { it.typeArguments }.mapNotNull { (it as? KaTypeArgumentWithVariance)?.type }
-        return listOfNotNull(classOf(expanded)) + arguments.flatMap { classesIn(it) }
+        // A nested type stands for the one around it.
+        val around = generateSequence(expanded.symbol.psi) { it.parent }.filterIsInstance<KtClassOrObject>().find { it in classes }
+        return listOfNotNull(around) + arguments.flatMap { classesIn(it) }
     }
 
     private fun classOf(type: KaType): KtClassOrObject? =
@@ -208,6 +262,8 @@ internal fun KtFile.hasVisibleCallable(): Boolean =
     declarations.any { (it is KtNamedFunction || it is KtProperty) && (it as KtNamedDeclaration).isVisible() }
 
 private fun KtClassOrObject.isInterface(): Boolean = this is KtClass && isInterface()
+
+private fun KtClassOrObject.isDataType(): Boolean = hasModifier(KtTokens.DATA_KEYWORD)
 
 /** A type that holds data for another one, or lists its cases: a data, value, enum or sealed class, or a data object. */
 private fun KtClassOrObject.isModel(): Boolean = when (this) {

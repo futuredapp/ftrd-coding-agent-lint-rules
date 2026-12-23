@@ -17,10 +17,12 @@ import org.jetbrains.kotlin.psi.KtNamedFunction
  * [bandOf] returns null for a function that this order must not judge, such as an override with an unknown owner.
  * A region with only such functions and helpers gets no block, because nobody knows what the helpers belong to.
  * The same goes for a helper that a missing marker may have left outside its region.
+ * [leadingRegion] is one that has to stay first, so no overload goes above it.
  */
 internal class FunctionOrder(
     functions: List<KtNamedFunction>,
     regions: Regions,
+    private val leadingRegion: Region?,
     bandOf: (KtNamedFunction) -> FunctionBand?,
 ) {
     private val bands: Map<KtNamedFunction, FunctionBand?> = functions.associateWith(bandOf)
@@ -43,6 +45,9 @@ internal class FunctionOrder(
         blocks = (regionBlocks + single).sortedBy { functions.indexOf(it.first) }
         regionProblems = regionBlocks.flatMap { contentProblems(checkNotNull(it.region), it.functions, bands::get) }
     }
+
+    constructor(functions: List<KtNamedFunction>, regions: Regions, bandOf: (KtNamedFunction) -> FunctionBand?) :
+        this(functions, regions, leadingRegion = null, bandOf)
 
     /**
      * The overloads in [blocks] that another function of their band separates, in one region, across its boundary or outside regions.
@@ -152,15 +157,16 @@ internal class FunctionOrder(
         /**
          * Whether functions can go beyond the lower or upper end of its region with no other function of its band between them and it.
          * Not above a region that starts with a property or a constructor, because functions stand below those.
+         * Nor above the [leadingRegion].
          */
         fun isAtEdge(isLower: Boolean): Boolean {
             val sameBand = block.functions.filter { bands[it] == block.band }
-            return if (isLower) sameBand.last() == function else sameBand.first() == function && startsWithFunction()
+            return if (isLower) sameBand.last() == function else sameBand.first() == function && mayFollowFunctions()
         }
 
         fun withHelpers(): List<KtNamedFunction> = listOf(function) + if (isInRegion) helpers else block.functions - function
 
-        private fun startsWithFunction() =
+        private fun mayFollowFunctions() = (block.region == null || block.region != leadingRegion) &&
             function.parent.children.firstOrNull { it is KtDeclaration && block.region?.contains(it) == true } is KtNamedFunction
     }
 }

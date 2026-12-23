@@ -13,6 +13,7 @@ import org.jetbrains.kotlin.psi.KtClassOrObject
 import org.jetbrains.kotlin.psi.KtDeclaration
 import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.kotlin.psi.KtNamedFunction
+import org.jetbrains.kotlin.psi.KtTypeReference
 import org.jetbrains.kotlin.psi.KtUserType
 
 /** What a top-level declaration is for, by its resolved annotations and supertypes, never by its name. */
@@ -79,23 +80,26 @@ internal enum class DeclarationRole {
             if (klass.superTypeListEntries.isEmpty()) return ORDINARY
 
             val supertypes = (klass.symbol as? KaClassSymbol)?.defaultType?.allSupertypes.orEmpty().toList()
-            val imported = klass.superTypeListEntries.mapNotNull { entry ->
-                (entry.typeReference?.typeElement as? KtUserType)?.takeIf { it.qualifier == null }?.referencedName
-                    ?.let { klass.containingKtFile.importNamed(Name.identifier(it)) }
-            }
+            val written = klass.superTypeListEntries.mapNotNull { writtenName(it.typeReference, klass.containingKtFile) }
             return when {
                 supertypes.any { (it as? KaClassType)?.classId?.asSingleFqName() in PREVIEW_PROVIDERS } -> PREVIEW
                 supertypes.none { it is KaErrorType } -> ORDINARY
-                imported.any { it in PREVIEW_PROVIDERS } -> PREVIEW
+                written.any { it in PREVIEW_PROVIDERS } -> PREVIEW
                 else -> UNKNOWN
             }
         }
 
-        /** The full name. When the class is not on the classpath, as in code that only iOS compiles, an explicit import still has it. */
+        /** The full name. When the class is not on the classpath, as in code that only iOS compiles, the file itself may still have it. */
         private fun nameOf(annotation: KaAnnotation, file: KtFile): FqName? =
-            annotation.classId?.asSingleFqName()
-                ?: annotation.entry?.takeIf { (it.typeReference?.typeElement as? KtUserType)?.qualifier == null }?.shortName
-                    ?.let { file.importNamed(it) }
+            annotation.classId?.asSingleFqName() ?: writtenName(annotation.entry?.typeReference, file)
+
+        /** The name from an explicit import, or the one in the code when that has a qualifier. */
+        private fun writtenName(reference: KtTypeReference?, file: KtFile): FqName? {
+            val type = reference?.typeElement as? KtUserType
+            val name = type?.referencedName ?: return null
+            val qualifiers = generateSequence(type.qualifier) { it.qualifier }.mapNotNull { it.referencedName }.toList().asReversed()
+            return if (qualifiers.isEmpty()) file.importNamed(Name.identifier(name)) else FqName((qualifiers + name).joinToString("."))
+        }
 
         private fun KtFile.importNamed(name: Name): FqName? = importDirectives.find { it.importedName == name }?.importedFqName
 

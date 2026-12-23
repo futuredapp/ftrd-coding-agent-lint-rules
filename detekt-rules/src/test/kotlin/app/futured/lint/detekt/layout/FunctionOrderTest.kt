@@ -359,6 +359,33 @@ class FunctionOrderTest {
     }
 
     @Test
+    fun `sends no overload above the region that has to stay first`() {
+        val file = parse(
+            """
+            // region Main
+            fun load(x: String) = x
+            fun main() = 1
+            // endregion
+            fun load() = 1
+            internal fun load(x: Int) = x
+            """.trimIndent(),
+        )
+        val functions = file.declarations.filterIsInstance<KtNamedFunction>()
+        val regions = parseRegions(file)
+        val free = FunctionOrder(functions, regions) { FunctionBand.of(it) }
+        val leading = FunctionOrder(functions, regions, leadingRegion = regions.roots.single()) { FunctionBand.of(it) }
+
+        val above = free.separatedOverloads(free.blocks).single().place
+        assertThat(above.region).isNotNull()
+        assertThat(above.goesBelow).isFalse()
+
+        val inside = leading.separatedOverloads(leading.blocks).single().place
+        assertThat(inside.region).isNull()
+        assertThat(inside.goesBelow).isTrue()
+        assertThat(inside.leaving.map { it.label }).containsExactly("load(Int)")
+    }
+
+    @Test
     fun `helpers in a region and other bands do not separate overloads`() {
         val order = order(
             """
