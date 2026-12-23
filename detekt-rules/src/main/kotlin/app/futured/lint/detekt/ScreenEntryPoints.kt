@@ -11,9 +11,6 @@ import org.jetbrains.kotlin.psi.KtTypeAlias
 import org.jetbrains.kotlin.psi.KtTypeReference
 import org.jetbrains.kotlin.psi.psiUtil.collectDescendantsOfType
 
-/** What a composable that takes a contract is to that contract. */
-internal enum class EntryPointRole { ENTRY_POINT, UNCLEAR, OTHER }
-
 /** Tells the entry point of a contract from its children, its hosts and its scaffolds. */
 internal class ScreenEntryPoints(
     private val contracts: ScreenContracts,
@@ -75,3 +72,6 @@ internal class ScreenEntryPoints(
         val MODIFIER = ClassId.fromString("androidx/compose/ui/Modifier")
     }
 }
+
+/** What a composable that takes a contract is to that contract. */
+internal enum class EntryPointRole { ENTRY_POINT, UNCLEAR, OTHER }

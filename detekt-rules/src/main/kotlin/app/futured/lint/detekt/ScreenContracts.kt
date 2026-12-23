@@ -18,27 +18,6 @@ import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.jetbrains.kotlin.psi.KtTypeAlias
 
-/** A screen contract such as `shop.checkout.CheckoutScreen` with the feature prefix `Checkout`. [declaration] is null in a library. */
-internal class ScreenContract(
-    val id: ClassId,
-    val featurePrefix: String,
-    val declaration: KtClass?,
-) {
-    val name: String = id.shortClassName.asString()
-    val qualifiedName: String = id.asFqNameString()
-}
-
-/** The [contracts] a declaration is tied to, each as often as it occurs. [isComplete] is false when a type did not resolve. */
-internal class ContractLinks(
-    val contracts: List<ScreenContract>,
-    val isComplete: Boolean,
-) {
-    /** The contract, when nothing else in the declaration can be one. */
-    val single: ScreenContract? get() = contracts.singleOrNull().takeIf { isComplete }
-
-    operator fun contains(contract: ScreenContract): Boolean = contracts.any { it.id == contract.id }
-}
-
 /** Finds screen contracts and what a compilation does with them. Every answer comes from resolved types, none from a written name. */
 internal class ScreenContracts(
     private val contractSuffixes: List<String>,
@@ -78,16 +57,6 @@ internal class ScreenContracts(
             compilation.implementations(contract).all { it in parts || testDoubles.run { isTestDouble(it, contract) } }
     }
 
-    /** [klass], or an `expect` class with its `actual` ones, also behind a type alias. A part that can't be found is null. */
-    private fun KaSession.partsOf(klass: KtClass, compilation: ScreenCompilation): List<KtClassOrObject?> {
-        if (!klass.isExpect()) return listOf(klass)
-        val actual = (compilation.declarationsOf(klass) - klass).map { part ->
-            val target = if (part is KtTypeAlias) part.getTypeReference()?.type?.expandedSymbol?.psi else part
-            target as? KtClassOrObject
-        }
-        return actual.ifEmpty { listOf(null) } + klass
-    }
-
     /** The compilation of the analysed code, searched once for all its files, or null when the code is not in a source module. */
     @OptIn(KaExperimentalApi::class)
     fun KaSession.compilation(project: Project): ScreenCompilation? {
@@ -96,6 +65,21 @@ internal class ScreenContracts(
             val files = module.psiRoots.filterIsInstance<KtFile>()
             ScreenCompilation(files, implementationsIn(files), composablesIn(files))
         }
+    }
+
+    /** Whether an object, an enum or a data class implements [contract]: a tab or a route, which has no screen of its own. */
+    fun KaSession.listsDestinations(contract: ScreenContract, compilation: ScreenCompilation): Boolean =
+        compilation.implementations(contract).any { it.isDestination() && !testDoubles.run { isTestDouble(it, contract) } } ||
+            (contract.declaration == null && compiledNeighbours(contract).any { isDestinationOf(contract, it) })
+
+    /** [klass], or an `expect` class with its `actual` ones, also behind a type alias. A part that can't be found is null. */
+    private fun KaSession.partsOf(klass: KtClass, compilation: ScreenCompilation): List<KtClassOrObject?> {
+        if (!klass.isExpect()) return listOf(klass)
+        val actual = (compilation.declarationsOf(klass) - klass).map { part ->
+            val target = if (part is KtTypeAlias) part.getTypeReference()?.type?.expandedSymbol?.psi else part
+            target as? KtClassOrObject
+        }
+        return actual.ifEmpty { listOf(null) } + klass
     }
 
     private fun KaSession.implementationsIn(files: List<KtFile>): Map<ClassId, List<KtClassOrObject>> =
@@ -113,11 +97,6 @@ internal class ScreenContracts(
     private fun KaSession.isDecorator(klass: KtClassOrObject, contract: ScreenContract): Boolean =
         klass.superTypeListEntries.filterIsInstance<KtDelegatedSuperTypeEntry>()
             .any { entry -> entry.typeReference?.type?.withSupertypes(this).orEmpty().any { classIdOf(it) == contract.id } }
-
-    /** Whether an object, an enum or a data class implements [contract]: a tab or a route, which has no screen of its own. */
-    fun KaSession.listsDestinations(contract: ScreenContract, compilation: ScreenCompilation): Boolean =
-        compilation.implementations(contract).any { it.isDestination() && !testDoubles.run { isTestDouble(it, contract) } } ||
-            (contract.declaration == null && compiledNeighbours(contract).any { isDestinationOf(contract, it) })
 
     /** The contracts among [types] that no other of them extends: `CheckoutScreen` and not its general `BaseScreen`. */
     private fun KaSession.mostSpecificContracts(types: List<KaType>): List<ScreenContract> {
@@ -147,4 +126,25 @@ internal class ScreenContracts(
         val isDestination = isData || isInline || classKind.isObject || classKind == KaClassKind.ENUM_CLASS
         isDestination && !testDoubles.hasWord(name.asString(), contract) && superTypes.any { classIdOf(it) == contract.id }
     }
+}
+
+/** A screen contract such as `shop.checkout.CheckoutScreen` with the feature prefix `Checkout`. [declaration] is null in a library. */
+internal class ScreenContract(
+    val id: ClassId,
+    val featurePrefix: String,
+    val declaration: KtClass?,
+) {
+    val name: String = id.shortClassName.asString()
+    val qualifiedName: String = id.asFqNameString()
+}
+
+/** The [contracts] a declaration is tied to, each as often as it occurs. [isComplete] is false when a type did not resolve. */
+internal class ContractLinks(
+    val contracts: List<ScreenContract>,
+    val isComplete: Boolean,
+) {
+    /** The contract, when nothing else in the declaration can be one. */
+    val single: ScreenContract? get() = contracts.singleOrNull().takeIf { isComplete }
+
+    operator fun contains(contract: ScreenContract): Boolean = contracts.any { it.id == contract.id }
 }

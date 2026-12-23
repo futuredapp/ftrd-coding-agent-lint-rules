@@ -23,6 +23,10 @@ internal class ScreenTestDoubles(
     fun hasWord(name: String, contract: ScreenContract): Boolean =
         (name.words() - contract.name.words()).any { word -> doubleWords.any { it.equals(word, ignoreCase = true) } }
 
+    /** Whether an annotation of the function or its parameters is missing, or one on their classes, which may make a multipreview. */
+    fun KaSession.hasUnresolvedAnnotation(function: KtNamedFunction): Boolean =
+        (function.annotationEntries + function.valueParameters.flatMap { it.annotationEntries }).any { !isResolved(annotationIdOf(it)) }
+
     /** Annotated with `@Preview` or a multipreview annotation, or fed by a `@PreviewParameter`. */
     private fun KaSession.isPreview(declaration: KtNamedDeclaration): Boolean {
         val parameters = (declaration as? KtNamedFunction)?.valueParameters.orEmpty()
@@ -40,10 +44,6 @@ internal class ScreenTestDoubles(
         return id.outermostClassId in PREVIEWS ||
             findClass(id)?.annotations.orEmpty().any { isPreviewAnnotation(it.classId, seen + id) }
     }
-
-    /** Whether an annotation of the function or its parameters is missing, or one on their classes, which may make a multipreview. */
-    fun KaSession.hasUnresolvedAnnotation(function: KtNamedFunction): Boolean =
-        (function.annotationEntries + function.valueParameters.flatMap { it.annotationEntries }).any { !isResolved(annotationIdOf(it)) }
 
     private fun KaSession.isResolved(id: ClassId?, seen: Set<ClassId> = emptySet()): Boolean {
         if (id == null || id in seen) return id != null

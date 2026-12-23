@@ -79,8 +79,6 @@ internal fun KtNamedFunction.isPlain(): Boolean =
         !hasAnyModifier(listOf(KtTokens.EXPECT_KEYWORD, KtTokens.ACTUAL_KEYWORD)) &&
         valueParameters.none { it.isVarArg }
 
-private fun KtModifierListOwner.hasAnyModifier(modifiers: List<KtModifierKeywordToken>) = modifiers.any { hasModifier(it) }
-
 internal inline fun <reified T : KtDeclaration> List<KtFile>.declarations(): List<T> = flatMap { it.collectDescendantsOfType<T>() }
 
 /** What stands next to [declaration], and itself: in the class around it, or at the top level of its package. */
@@ -99,3 +97,5 @@ internal fun KtFile.isInSharedOrAndroidSourceSet(): Boolean = sourceSet().let { 
 
 /** `Guest`, `Checkout` and `Screen` for `GuestCheckoutScreen`. */
 internal fun String.words(): Set<String> = WORD.findAll(this).map { it.value }.toSet()
+
+private fun KtModifierListOwner.hasAnyModifier(modifiers: List<KtModifierKeywordToken>) = modifiers.any { hasModifier(it) }
