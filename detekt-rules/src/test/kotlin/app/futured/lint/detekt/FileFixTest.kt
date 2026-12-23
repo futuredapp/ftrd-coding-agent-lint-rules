@@ -10,6 +10,7 @@ import kotlin.random.Random
 /**
  * Follows the printed fixes in random files, word for word, until the rule has no finding.
  * So a fix that leaves its own finding, empties a region or changes the order of the properties fails here.
+ * A second test applies all fixes of one report at once, in several orders, before it runs the rule again.
  */
 class FileFixTest {
 
@@ -18,11 +19,43 @@ class FileFixTest {
     fun `following the printed fixes leaves no finding, loses no declaration and keeps the order of the properties`(seed: Int) {
         val random = Random(seed)
         val failures = List(FILES) {
-            val file = FixedFile(randomFile(random), listOf("Main", "Search", "Ui", "Parts").random(random))
+            val file = FixedFile(randomFile(random), NAMES.random(random))
             runCatching { follow(file) }.exceptionOrNull()?.message
         }.filterNotNull()
 
         assertThat(failures.take(SHOWN)).describedAs("${failures.size} of $FILES files").isEmpty()
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = [47, 48, 49])
+    fun `the fixes of one report fit together in any order, and each one changes the file`(seed: Int) {
+        val random = Random(seed)
+        val failures = List(FILES) {
+            val lines = randomFile(random)
+            val name = NAMES.random(random)
+            runCatching { applyAll(lines, name, random) }.exceptionOrNull()?.message
+        }.filterNotNull()
+
+        assertThat(failures.take(SHOWN)).describedAs("${failures.size} of $FILES files").isEmpty()
+    }
+
+    private fun applyAll(lines: List<String>, name: String, random: Random) {
+        val original = FixedFile(lines, name)
+        val report = findings(original)
+        val state = listOf("$name.kt", "$original", *report.map { it.message }.toTypedArray()).joinToString("\n")
+        report.forEach { found ->
+            val single = FixedFile(lines, name)
+            runCatching { single.apply(found) }.onFailure { throw AssertionError(state, it) }
+            assertThat("${single.name} $single").describedAs("no change by ${found.message}\n$state").isNotEqualTo("$name $original")
+        }
+        listOf(report, report.reversed(), report.shuffled(random)).forEach { order ->
+            val file = FixedFile(lines, name)
+            runCatching { file.applyAll(order) }.onFailure { throw AssertionError(state, it) }
+            val after = "$state\nin the order ${order.map { it.signature }}\n$file"
+            // A new name for the file is a new start, because then another declaration may be the main one.
+            if (file.name == name) assertThat(findings(file).map { it.message }).describedAs(after).isEmpty()
+            assertThat(file.declarations).describedAs(after).containsExactlyInAnyOrderElementsOf(original.declarations)
+        }
     }
 
     private fun follow(file: FixedFile) {
@@ -102,6 +135,9 @@ class FileFixTest {
 
     private companion object {
         const val FILES = 60
+
+        /** Things has no declaration of its name, so there the types have to prove the main one, or nothing does. */
+        val NAMES = listOf("Main", "Search", "Ui", "Parts", "Things", "MainTemplate")
         const val SHOWN = 5
         const val MAX_ROUNDS = 25
         val HEADER = """
@@ -116,7 +152,9 @@ class FileFixTest {
 private class FoundInFile(
     val signature: String,
     val message: String,
-)
+) {
+    val fix = message.substringAfter("Fix: ").removeSuffix(".").substringBefore(", or put it below")
+}
 
 /** A file that does what a fix says, in the words of the fix. */
 private class FixedFile(
@@ -133,6 +171,19 @@ private class FixedFile(
         val end: Line,
     )
 
+    private class Move(
+        val moving: () -> List<Line>,
+        val isBelow: Boolean,
+        val next: Line,
+    )
+
+    private class Edit(
+        val newName: String? = null,
+        val moves: List<Move> = emptyList(),
+        val emptied: List<Markers> = emptyList(),
+        val maybeEmptied: List<Markers> = emptyList(),
+    )
+
     private val lines = code.map { Line(it) }.toMutableList()
     var lastSignature: String? = null
         private set
@@ -144,50 +195,74 @@ private class FixedFile(
     override fun toString() = lines.joinToString("\n") { it.text }
 
     fun apply(found: FoundInFile) {
-        val fix = found.message.substringAfter("Fix: ").removeSuffix(".").substringBefore(", or put it below")
         lastSignature = found.signature
-        lastFix = "$fix, in $name.kt\n$this\n"
-        RENAME.find(fix)?.let {
-            name = it.groupValues[1]
-            return
-        }
-        val emptied = DELETE.find(fix)?.let { match -> regionsIn(match.groupValues[1]) }.orEmpty()
-        val steps = fix.replace(DELETE, "").removePrefix("move ").split(", and ")
-            .map { checkNotNull(STEP.matchEntire(it)) { "'$it' in $fix" } }
-        movesOf(steps, fix).forEach { (moving, side, next) ->
-            lines -= moving.toSet()
-            lines.addAll(lines.indexOf(next).also { check(it >= 0) } + if (side == "below") 1 else 0, moving)
-        }
-        emptied.forEach { region ->
-            check(linesOf(region).all { it.text.isMarker() }) { "not empty: $fix\n$this" }
-            lines -= setOf(region.start, region.end)
+        lastFix = "${found.fix}, in $name.kt\n$this\n"
+        applyAll(listOf(found))
+    }
+
+    /** The names in the fixes are those of the file before the first of them, as for a reader of the report. */
+    fun applyAll(report: List<FoundInFile>) {
+        val edits = report.map { editOf(it.fix) }
+        edits.forEach { edit ->
+            edit.newName?.let { name = it }
+            edit.moves.forEach { move ->
+                val moving = move.moving()
+                lines -= moving.toSet()
+                lines.addAll(lines.indexOf(move.next).also { check(it >= 0) } + if (move.isBelow) 1 else 0, moving)
+            }
+            edit.emptied.forEach { delete(it, mustBeEmpty = true) }
+            edit.maybeEmptied.forEach { delete(it, mustBeEmpty = false) }
         }
     }
 
-    /** What moves, on which side, and of which line. The names are those of the file before the first move. */
-    private fun movesOf(steps: List<MatchResult>, fix: String): List<Triple<List<Line>, String, Line>> {
-        var lastRegion: Markers? = null
-        return steps.map { step ->
-            val (what, without, from, side, to) = step.destructured
-            val source = if (from == "that region") lastRegion else from.ifEmpty { null }?.let { regionNamed(it) }
-            val target = if (to.startsWith("the region ")) regionNamed(to) else null
-            if (target != null) lastRegion = target
-            val moving = THING.findAll(what).map { it.value }.toList()
-                .flatMap { if (it.startsWith("the region ")) partOf(regionNamed(it), without) else listOf(lineOf(it)) }
-            source?.let { region -> check(moving.all { it in linesOf(region) }) { fix } }
-            Triple(moving, side, target?.let { if (side == "below") it.end else it.start } ?: lineOf(to))
-        }
+    private fun delete(region: Markers, mustBeEmpty: Boolean) {
+        if (region.start !in lines) return
+        val isEmpty = linesOf(region).all { it.text.isMarker() }
+        check(isEmpty || !mustBeEmpty) { "not empty: ${region.start.text}\n$this" }
+        if (isEmpty) lines -= setOf(region.start, region.end)
+    }
+
+    private fun editOf(fix: String): Edit {
+        RENAME.find(fix)?.let { return Edit(newName = it.groupValues[1]) }
+        val steps = fix.replace(DELETE, "").replace(DELETE_LAST, "").removePrefix("move ").split(Regex(", and (?!delete)"))
+            .map { checkNotNull(STEP.matchEntire(it)) { "'$it' in $fix" } }
+        return Edit(
+            moves = steps.map { moveOf(it, fix) },
+            emptied = DELETE.find(fix)?.let { regionsIn(it.groupValues[1]) }.orEmpty(),
+            maybeEmptied = DELETE_LAST.find(fix)?.let { regionsIn(it.groupValues[1]) }.orEmpty(),
+        )
+    }
+
+    private fun moveOf(step: MatchResult, fix: String): Move {
+        val (what, from, side, to, _) = step.destructured
+        val parts = ITEM.findAll(what).map { item ->
+            val (thing, one, more) = item.destructured
+            if (thing.startsWith("the region ")) {
+                val region = regionNamed(thing)
+                val staying = THING.findAll(one + more).map { lineOf(it.value) }.toSet()
+                val markers = markersStaying(region, staying);
+                { partOf(region, staying + markers) }
+            } else {
+                val line = lineOf(thing);
+                { listOf(line) }
+            }
+        }.toList()
+        if (from.isNotEmpty()) check(parts.flatMap { it() }.all { it in linesOf(regionNamed(from)) }) { fix }
+        val isBelow = side == "below"
+        val next = if (to.startsWith("the region ")) regionNamed(to).let { if (isBelow) it.end else it.start } else lineOf(to)
+        return Move({ parts.flatMap { it() } }, isBelow, next)
     }
 
     private fun regionsIn(names: String): List<Markers> = THING.findAll(names).map { regionNamed(it.value) }.toList()
 
-    /** A region inside goes with what it holds. */
-    private fun partOf(region: Markers, without: String): List<Line> {
+    private fun partOf(region: Markers, staying: Set<Line>): List<Line> =
+        if (region.start in lines) linesOf(region) - staying else emptyList()
+
+    /** The markers of the regions inside, when everything they hold stays. */
+    private fun markersStaying(region: Markers, staying: Set<Line>): List<Line> {
         val inside = linesOf(region)
-        val staying = THING.findAll(without).map { lineOf(it.value) }.toSet()
-        val markers = regions().filter { it.start in inside && it.start != region.start }
+        return regions().filter { it.start in inside && it.start != region.start }
             .filter { inner -> linesOf(inner).filterNot { it.text.isMarker() }.all { it in staying } }.flatMap { listOf(it.start, it.end) }
-        return inside - staying - markers.toSet()
     }
 
     private fun linesOf(region: Markers) = lines.subList(lines.indexOf(region.start), lines.indexOf(region.end) + 1).toList()
@@ -231,9 +306,11 @@ private class FixedFile(
         val RENAME = Regex("^rename the file to `(\\w+)\\.kt`")
         val REGION = Regex("the region `([^`]+)`(?: that starts with (`[^`]+`))?")
         val THING = Regex("$REGION_NAME|`[^`]+`")
-        val DELETE = Regex(", and delete (.+), which (?:is|are) then empty")
-        const val SOURCE = " out of (that region|$REGION_NAME),"
+        val DELETE = Regex(", and delete ($LIST), which (?:is|are) then empty")
+        val DELETE_LAST = Regex(", and delete ($LIST) when nothing is left in (?:it|them)")
+        val ITEM = Regex("($REGION_NAME|`[^`]+`)(?: without ($LIST)| \\(without ($LIST)\\))?")
+        const val SOURCE = " out of ($REGION_NAME),"
         const val TARGET = "(?:directly )?(above|below) ($REGION_NAME|`[^`]+`)"
-        val STEP = Regex("($LIST)(?: without ($LIST))?(?:$SOURCE)? $TARGET")
+        val STEP = Regex("(.+?)(?:$SOURCE)? $TARGET( in this order)?")
     }
 }

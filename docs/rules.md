@@ -93,7 +93,9 @@ What is the main declaration:
 | One use case, and types that its signatures use | The use case |
 | Several equal types, or only functions | None. Any descriptive name is fine |
 
-- The rule checks a file name only when several types are visible and one is clearly the main one. The other names belong to ktlint's `standard:filename`.
+- The rule checks a file name when several types are visible and one is clearly the main one. The other names belong to ktlint's `standard:filename`.
+  That rule leaves out one case, so this one reports it: one regular type, and functions that all have it in their signature, such as `class Search` and `fun open(search: Search)` in `Helpers.kt`.
+  A file with a model and its mapping functions keeps its descriptive name.
   A platform suffix does not count: `Search.android.kt` fits `Search`.
 - A rename is never automatic. When the file has top-level functions or properties, it also changes the Swift entry point, so check the Swift callers first.
 - Named regions work as in [`ClassMemberOrder`](#classmemberorder): one may keep private helpers next to their operations, and counts as one block.
@@ -101,6 +103,9 @@ What is the main declaration:
 - Overloads with the same receiver type and name stand together.
 - Top-level properties and type aliases may stand anywhere, because moving a property can change the initialization.
 - When a type and a composable are both visible and neither has the name of the file, the rule does not say which one comes first.
+  The types still stand above the other functions.
+- The fixes of one report fit together: apply them in any order, and the file is right.
+  "Below `a()` in this order" lists everything that has to stand there.
 - Code that only iOS compiles has no type resolution. There the rule skips functions and classes whose annotations or supertypes it can't see, and checks the rest.
 - It skips the same files as `ClassMemberOrder`.
 

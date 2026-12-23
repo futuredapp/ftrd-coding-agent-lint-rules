@@ -15,6 +15,7 @@ import app.futured.lint.detekt.layout.UseCaseContracts
 import app.futured.lint.detekt.layout.callableName
 import app.futured.lint.detekt.layout.hasVisibleCallable
 import app.futured.lint.detekt.layout.inOrder
+import app.futured.lint.detekt.layout.isVisible
 import app.futured.lint.detekt.layout.label
 import app.futured.lint.detekt.layout.parseRegions
 import com.intellij.psi.PsiElement
@@ -46,12 +47,16 @@ import org.jetbrains.kotlin.psi.psiUtil.startOffsetSkippingComments
  * The main declaration is a type or a composable with the name of the file, or the one that the other types clearly belong to,
  * see [FileOwnerFinder]. A file of functions, or of equal types, needs none and may have any descriptive name.
  * When several types are visible and the file has not the name of its main one, the rule reports the name too.
- * With one visible type, ktlint's `standard:filename` does. A platform suffix such as `.android.kt` does not count.
+ * With one visible type, ktlint's `standard:filename` does. It leaves out a file where a visible function has the type
+ * only among its parameters or in an inferred return type, so this rule reports that, when all visible functions are about
+ * the type and it is no model. A platform suffix such as `.android.kt` does not count.
  *
  * A named region, `// region Name` to `// endregion`, works as in [ClassMemberOrder]: it may keep private helpers next to their
  * operations, and counts as one block. It moves no preview ahead of production code, and no supporting type ahead of its owner.
  * A region with types only, or with previews only, moves as a whole. The rule also reports malformed markers at file scope,
  * and overloads that do not stand together. Members of a class belong to [ClassMemberOrder].
+ *
+ * All fixes of one report lead to one layout, see [FileTarget]. So they fit together in any order.
  *
  * A top-level property never has to move, because that can change the initialization. A type alias may stand anywhere too.
  *
@@ -59,14 +64,15 @@ import org.jetbrains.kotlin.psi.psiUtil.startOffsetSkippingComments
  *
  * Known gaps, where the rule stays silent:
  * - A function with an annotation that does not resolve, because it may be a preview. An explicit import of `@Composable`
- *   or `@Preview` is enough to tell.
+ *   or `@Preview` is enough to tell, and so is its full name in the code.
  * - A class with a supertype that does not resolve, because it may be a preview provider.
  * - The place of a type against the visible composables of a file, when neither has the name of the file.
+ *   The types still stand above the other functions.
  * - The main declaration when the name of the file and the relation of the types point to different ones,
  *   such as `UserMapper` and `User` in `User.kt`. The functions and previews are still checked.
  * - The order inside one section, such as arguments before results, and preview providers against previews.
  * - The place of the main composable inside its own region, because the region is the unit.
- * - A template that the file is named after.
+ * - A template that the file is named after, when no regular type owns it.
  *
  * detekt's own `MatchingDeclarationName` ignores composables, so do not switch it on next to this rule.
  */
@@ -102,274 +108,6 @@ private class FileProblem(
     val message: String,
 )
 
-private enum class FileSection { MAIN, IMPLEMENTATION, RELATED_TYPES, ERROR_TEMPLATES, PUBLIC, INTERNAL, PRIVATE, PREVIEWS }
-
-/** One thing that has a place in the order: one type or preview, a [block] of functions, or a [region] that holds one section only. */
-private class FileMember(
-    val section: FileSection,
-    val declarations: List<KtDeclaration>,
-    val region: Region?,
-    val block: FunctionBlock? = null,
-    /** Helpers at the start of the [region]. They have to move, so nothing is out of place because of them. */
-    leadingHelpers: Set<KtNamedFunction> = emptySet(),
-) {
-    val first: KtDeclaration = declarations.first()
-
-    /** Stands for the member in its identity, and in a message when there is no [region]. */
-    val main: KtDeclaration = if (region == null) block?.main ?: first else declarations.first { it !in leadingHelpers }
-
-    /** The functions that decide on which side of the block another declaration of its region stands. */
-    val functions: List<KtNamedFunction> = block?.functions.orEmpty() - leadingHelpers
-    val offset = (functions.firstOrNull() ?: first).startOffsetSkippingComments
-
-    /** Whether [other] may stand between the functions of this region, because it has the same section. Then nothing can go next to it. */
-    fun surrounds(other: FileMember): Boolean = other != this && other.section == section && region?.contains(other.first) == true &&
-        functions.any { it.startOffsetSkippingComments < other.offset } && functions.any { it.startOffsetSkippingComments > other.offset }
-
-    fun misplaces(other: FileMember): Boolean = block != null && other.section != section &&
-        region?.misplaces(other.first, functions, belongsBelow = other.section > section) == true
-}
-
-/** What [member] has to do to stand in its place: go below [anchor] when it [isDown], and else above it. */
-private class FileMove(
-    val member: FileMember,
-    val anchor: FileMember,
-    val isDown: Boolean,
-    /** Whether the anchor is the region around the member, which has it between its functions. */
-    val isAround: Boolean,
-)
-
-/** Where something goes: next to the whole [region], or to [next] itself. The [strays] would then be on the wrong side, so they leave. */
-private class Destination(
-    val isBelow: Boolean,
-    val next: KtDeclaration,
-    val region: Region?,
-    val strays: List<KtDeclaration> = emptyList(),
-    val isDirect: Boolean = false,
-) {
-    val side = if (isBelow) "below" else "above"
-
-    /** What the moved declarations join, so that the regions around it do not get empty. */
-    val joined: KtDeclaration? = next.takeIf { region == null }
-}
-
-/** The members by whether they stay. */
-private class FileArrangement(
-    all: List<FileMember>,
-    private val regions: Regions,
-    private val order: FunctionOrder,
-) {
-    private val members = all.filterNot { member -> all.any { it.surrounds(member) } }
-
-    /** The members that a region misplaces, each with that region. */
-    private val betweenFunctions = members.mapNotNull { member -> members.find { it.misplaces(member) }?.let { member to it } }.toMap()
-    private val inPlace = inOrder(members - betweenFunctions.keys) { it.section.ordinal }
-    private val blocksInPlace = inPlace.mapNotNull { it.block }
-    val moves: List<FileMove> = (members - inPlace.toSet()).map { moveOf(it) }
-
-    fun overloadPlaceOf(member: FileMember): OverloadPlace? = member.block?.let { order.placeIn(blocksInPlace, it) }
-
-    fun destinationOf(move: FileMove): Destination {
-        val (next, region) = edgeOf(move.anchor, move.isDown) { move.member.first !in it }
-        val offset = next.startOffsetSkippingComments
-        val neighbor = (inPlace - move.anchor).let { others ->
-            if (move.isDown) others.find { it.offset > offset } else others.findLast { it.offset < offset }
-        }?.takeIf { if (move.isDown) it.section >= move.member.section else it.section <= move.member.section }
-        return when {
-            region == null || neighbor == null || neighbor.first !in region -> Destination(move.isDown, next, region)
-
-            move.member.block != null -> besideRegion(region, next, move.member.section, move.isDown)
-
-            // A type or a preview can go into the region, next to another one there.
-            move.anchor.block == null -> Destination(move.isDown, next, region = null)
-
-            else -> Destination(!move.isDown, neighbor.first, region = null)
-        }
-    }
-
-    fun destinationOf(place: OverloadPlace, section: FileSection): Destination {
-        val strays = place.region?.let { straysIn(it, section, place.goesBelow) }.orEmpty()
-        return Destination(place.goesBelow, place.overload, place.region, strays, isDirect = true)
-    }
-
-    /** The place for one [function] that leaves its region or its overloads: with other overloads, or in the section of its band. */
-    fun placeOutside(function: KtNamedFunction, section: FileSection): Destination {
-        order.placeOutside(blocksInPlace, function)?.let { return destinationOf(it, section) }
-
-        val others = inPlace.filter { it.region != null || function !in it.declarations }
-        val above = others.lastOrNull { it.section <= section }
-        val anchor = above ?: others.firstOrNull()
-        val (next, region) = anchor?.let { edgeOf(it, above != null) { true } } ?: (function to regions.pathTo(function).firstOrNull())
-        val neighbor = others.getOrNull(others.indexOf(anchor) + 1)
-        return when {
-            region != null && above != null && neighbor != null && neighbor.first in region -> besideRegion(region, next, section, true)
-            else -> Destination(isBelow = above != null || anchor == null, next, region)
-        }
-    }
-
-    /**
-     * The blocks in the order that the [moves] lead to. So overloads that a region separates are reported together with its position.
-     * A function that goes to its overloads is not among them.
-     */
-    fun blocksAfterMoves(): List<FunctionBlock> {
-        val result = inPlace.toMutableList()
-        val (down, up) = moves.filter { it.member.block != null && overloadPlaceOf(it.member) == null }.partition { it.isDown }
-        for (move in up + down.asReversed()) {
-            val destination = destinationOf(move)
-            fun isNext(member: FileMember) = destination.next in member.declarations || destination.region?.contains(member.first) == true
-            val index = if (destination.isBelow) result.indexOfLast { isNext(it) } + 1 else result.indexOfFirst { isNext(it) }
-            result.add(index.coerceAtLeast(0), move.member)
-        }
-        return result.mapNotNull { it.block }
-    }
-
-    private fun moveOf(member: FileMember): FileMove {
-        val around = betweenFunctions[member]
-        val candidates = (inPlace + listOfNotNull(around)).distinct().sortedBy { it.offset }
-        val above = candidates.lastOrNull { it.section < member.section && (member.offset < it.offset || it == around) }
-        val anchor = above ?: candidates.first { it.section > member.section }
-        return FileMove(member, anchor, isDown = above != null, isAround = anchor == around)
-    }
-
-    /** Functions can't go into a [region]. So they go to the side of it where the fewest others, and no functions, have to make room. */
-    private fun besideRegion(region: Region, next: KtDeclaration, section: FileSection, isDown: Boolean): Destination {
-        val functions = inPlace.find { it.block != null && it.region == region }?.section
-        val sides = listOf(isDown, !isDown).filter { isBelow ->
-            functions == null || functions == section || (functions < section) == isBelow
-        }
-        val isBelow = sides.minBy { straysIn(region, section, it).size }
-        return Destination(isBelow, next, region, straysIn(region, section, isBelow))
-    }
-
-    private fun straysIn(region: Region, section: FileSection, isBelow: Boolean): List<KtDeclaration> =
-        members.filter { it.block == null && it.first in region && if (isBelow) it.section > section else it.section < section }
-            .sortedBy { it.section }.map { it.first }
-
-    /** The declaration at the edge of [member], and the outermost region around it that counts by [isOutside]. */
-    private fun edgeOf(member: FileMember, isLower: Boolean, isOutside: (Region) -> Boolean): Pair<KtDeclaration, Region?> {
-        val edge = if (isLower) member.declarations.last() else member.declarations.first()
-        return edge to regions.pathTo(edge).firstOrNull(isOutside)
-    }
-}
-
-/** How the messages call the declarations and regions of a file. */
-private class FileNames(
-    private val declarations: List<KtDeclaration>,
-    private val regions: Regions,
-    private val owner: FileOwner,
-    private val roles: Map<KtDeclaration, DeclarationRole>,
-) {
-    private val overloadedNames = declarations.filterIsInstance<KtNamedFunction>()
-        .groupingBy { it.name }.eachCount().filterValues { it > 1 }.keys
-
-    /** The parameter types only where the file has overloads, because the name alone is easier to read. */
-    fun shown(declaration: KtDeclaration): String = when {
-        declaration !is KtNamedFunction -> "`${(declaration as? KtNamedDeclaration)?.name}`"
-        declaration.name in overloadedNames -> "`${declaration.label}`"
-        else -> "`${declaration.callableName}()`"
-    }
-
-    fun shown(region: Region): String {
-        val inside = declarations.filter { it in region }
-        val start = inside.find { it is KtNamedFunction } ?: inside.firstOrNull()
-        return (if (region.name.isEmpty()) "the region without a name" else "the region `${region.name}`") +
-            if (start != null && regions.hasTwin(region)) " that starts with ${shown(start)}" else ""
-    }
-
-    fun shown(member: FileMember): String = member.region?.let { shown(it) } ?: shown(member.main)
-
-    fun shown(declarations: List<KtDeclaration>): String = listed(declarations.map { shown(it) })
-
-    fun listed(names: List<String>): String =
-        if (names.size < 2) names.joinToString() else names.dropLast(1).joinToString() + " and " + names.last()
-
-    fun described(member: FileMember): String =
-        "${shown(member)}, ${if (member.region == null) nounOf(member.main) else groupNounOf(member)},"
-
-    fun nounOf(declaration: KtDeclaration): String = when {
-        declaration in owner.main -> "the main declaration"
-        declaration in owner.implementations -> "the implementation of ${shown(owner.main.first())}"
-        roles[declaration] == DeclarationRole.PREVIEW -> if (declaration is KtNamedFunction) "a preview" else "a preview provider"
-        declaration is KtNamedFunction -> visibilityOf(declaration).let { if (it == "internal") "an $it function" else "a $it function" }
-        roles[declaration] == DeclarationRole.ERROR_TEMPLATE -> "an error template"
-        owner.main.isEmpty() -> "a type"
-        else -> "a supporting type"
-    }
-
-    fun visibilityOf(function: KtNamedFunction, band: FunctionBand = FunctionBand.of(function)): String = when (band) {
-        FunctionBand.PUBLIC -> "public"
-        FunctionBand.INTERNAL_OR_PROTECTED -> "internal"
-        FunctionBand.PRIVATE -> "private"
-    }
-
-    private fun groupNounOf(member: FileMember): String = when {
-        member.section == FileSection.MAIN -> "the group with the main declaration"
-        member.block != null -> "a group of ${visibilityOf(member.block.main, member.block.band)} functions"
-        member.section == FileSection.PREVIEWS -> "a group of previews"
-        else -> "a group of types"
-    }
-}
-
-/** Writes how to fix a problem: what has to move, where it goes, what makes room for it, and which regions that empties. */
-private class FileFixText(
-    private val names: FileNames,
-    private val declarations: List<KtDeclaration>,
-    private val regions: Regions,
-    private val arrangement: FileArrangement,
-    private val sectionOf: (KtNamedFunction) -> FileSection,
-) {
-    fun fixOf(move: FileMove): String {
-        val member = move.member
-        arrangement.overloadPlaceOf(member)?.let { return joinOverloads(checkNotNull(member.block).functions, it, member.section) }
-
-        // A region moves without its other declarations, because each of them has a place of its own.
-        val others = member.region?.let { region -> declarations.filter { it in region && it !in member.declarations } }.orEmpty()
-        val moved = if (member.region == null) names.shown(member.declarations) else names.shown(member.region)
-        val without = if (others.isEmpty()) "" else " without ${names.shown(others)}"
-        val destination = arrangement.destinationOf(move)
-        val edge = member.region?.let { names.shown(it) }
-            ?: names.shown(if (destination.isBelow) member.declarations.last() else member.first)
-        val isHelper = member.section == FileSection.PRIVATE && member.region == null
-        return "move $moved$without ${shown(destination, edge)}" +
-            deletion(member.declarations + destination.strays, destination.joined, member.region) +
-            if (isHelper && move.isDown && move.anchor.block != null) REGION_HINT else ""
-    }
-
-    fun joinOverloads(moving: List<KtNamedFunction>, place: OverloadPlace, section: FileSection): String {
-        val joining = moving - place.leaving.toSet()
-        val destination = arrangement.destinationOf(place, section)
-        val leaving = place.leaving.map { it to arrangement.placeOutside(it, sectionOf(it)) }
-        return "move ${names.shown(joining)} ${shown(destination, names.shown(if (place.goesBelow) joining.last() else joining.first()))}" +
-            leaving.joinToString("") { (function, to) -> ", and ${names.shown(function)} ${shown(to, names.shown(function))}" } +
-            deletion(moving + destination.strays + leaving.flatMap { it.second.strays }, destination.joined)
-    }
-
-    fun leaveRegion(function: KtNamedFunction, region: Region): String {
-        val destination = arrangement.placeOutside(function, sectionOf(function))
-        return "move ${names.shown(function)} out of ${names.shown(region)}, ${shown(destination, names.shown(function))}" +
-            deletion(destination.strays + function, destination.joined)
-    }
-
-    /** What to do about the regions that a move of [moving] next to [next] empties. The [keeping] region moves with them. */
-    fun deletion(moving: List<KtDeclaration>, next: KtDeclaration?, keeping: Region? = null): String {
-        val emptied = regions.emptiedBy(moving, next, keeping)
-        if (emptied.isEmpty()) return ""
-        return ", and delete ${names.listed(emptied.map { names.shown(it) })}, which ${if (emptied.size == 1) "is" else "are"} then empty"
-    }
-
-    /** [edge] is what the strays go next to: the outer end of what moves. */
-    private fun shown(destination: Destination, edge: String): String {
-        val target = destination.region?.let { names.shown(it) } ?: names.shown(destination.next)
-        val strays = destination.strays.ifEmpty { null }
-            ?.let { ", and ${names.shown(it)} out of that region, ${destination.side} $edge" }.orEmpty()
-        return (if (destination.isDirect) "directly " else "") + "${destination.side} $target$strays"
-    }
-
-    private companion object {
-        const val REGION_HINT = ", or put it below the function it helps and wrap both in `// region <Name>` and `// endregion`"
-    }
-}
-
 /** Finds the problems in one file. Members of its classes are not among them. */
 private class FileLayout(
     private val file: KtFile,
@@ -381,6 +119,9 @@ private class FileLayout(
     private val regions = parseRegions(file)
     private val roles = declarations.associateWith { DeclarationRole.of(it) }
     private val owner = FileOwnerFinder(file, baseName, roles, useCases).find()
+
+    /** Then error templates have no place of their own among the types either. */
+    private val hasFreeTypes: Boolean get() = owner.main.isEmpty() && functions.any { it.isVisible() && isFreeComposable(it) }
     private val names = FileNames(declarations, regions, owner, roles)
 
     /** Previews are not among them, because they have a section of their own. */
@@ -391,30 +132,63 @@ private class FileLayout(
         val group = regions.pathTo(main).firstOrNull()?.let { region -> functions.filter { it in region } } ?: listOf(main)
         group.minOf { FunctionBand.of(it) }
     }
-    private val order = FunctionOrder(functions, regions, ::bandOf)
+    private val order = FunctionOrder(
+        functions,
+        regions,
+        leadingRegion = mainBands.keys.firstOrNull()?.let { regions.pathTo(it).firstOrNull() },
+        bandOf = ::bandOf,
+    )
 
-    /** Set when types and composables are both visible and none is the main one. Then the types may stand on either side of those. */
-    private val sectionOfTypes: FileSection? = functions
-        .filter { owner.main.isEmpty() && roles[it] == DeclarationRole.COMPOSABLE }
-        .minOfOrNull { FunctionBand.of(it) }?.takeIf { it != FunctionBand.PRIVATE }?.toSection()
-
+    /** The functions that do not stay in their region, so they do not tell what that is for. */
+    private val departing: Set<KtNamedFunction> = order.regionProblems.flatMap { it.functions }.toSet() +
+        order.separatedOverloads(order.blocks).flatMap { it.moving }.filter { regions.pathTo(it).isNotEmpty() }
     private val arrangement: FileArrangement
+    private val target: FileTarget
+    private val moves: List<FileMove>
     private val fixes: FileFixText
 
     init {
-        val leadingHelpers = order.regionProblems.filter { it.kind == RegionContentProblem.Kind.STARTS_WITH_HELPER }
-            .flatMap { it.functions }.toSet()
-        val blocks = order.blocks.map { FileMember(sectionOf(it), it.functions, it.region, it, leadingHelpers) }
-        arrangement = FileArrangement((blocks + typesAndPreviews()).sortedBy { it.offset }, regions, order)
-        fixes = FileFixText(names, declarations, regions, arrangement) { FunctionBand.of(it).toSection() }
+        val displaced = order.regionProblems.flatMap { it.functions }.toSet()
+        val freeBand = lowestFreeBand(displaced)
+        val blocks = order.blocks.map { block ->
+            val isFree = freeBand != null && block.band <= freeBand && operationsOf(block, displaced).all { isFreeComposable(it) }
+            FileMember(sectionOf(block), block.functions, block.region, block, displaced, isFree && block.band != FunctionBand.PRIVATE)
+        }
+        val members = (blocks + typesAndPreviews()).sortedBy { it.offset }
+        arrangement = FileArrangement(members)
+        target = FileTarget(declarations, regions, order, members, arrangement)
+        moves = arrangement.moves.filter { target.moves(it.member) }
+        val reported = moves.flatMap { it.member.declarations } + displaced + target.separatedOverloads.flatMap { it.moving }
+        fixes = FileFixText(names, declarations, regions, target, reported.toSet())
     }
 
     fun problems(): List<FileProblem> =
         regions.problems.map { FileProblem("region marker ${it.identity}", it.marker, file, it.messageIn(name)) } +
             listOfNotNull(owner.misnamed?.let { misnamed(it) }) +
-            arrangement.moves.map { position(it) } +
+            moves.map { position(it) } +
             order.regionProblems.map { regionContent(it) } +
-            order.separatedOverloads(arrangement.blocksAfterMoves()).map { overload(it) }
+            target.separatedOverloads.map { overload(it) }
+
+    /**
+     * Without a main declaration the types may stand on either side of the visible composables, but above the other functions.
+     * So a composable below those stands below the types too. Null when no composable is free.
+     */
+    private fun lowestFreeBand(displaced: Set<KtNamedFunction>): FunctionBand? {
+        if (owner.main.isNotEmpty() || functions.none { it.isVisible() && isFreeComposable(it) }) return null
+        val others = order.blocks.filter { block -> operationsOf(block, displaced).any { !isFreeComposable(it) } }.map { it.band } +
+            displaced.filter { !isFreeComposable(it) }.map { FunctionBand.of(it) }
+        return others.minOrNull() ?: FunctionBand.PRIVATE
+    }
+
+    private fun operationsOf(block: FunctionBlock, displaced: Set<KtNamedFunction>): List<KtNamedFunction> =
+        block.functions.filter {
+            it !in displaced && roles[it] != DeclarationRole.UNKNOWN &&
+                (it.isVisible() || block.band == FunctionBand.PRIVATE)
+        }
+
+    /** Not one with an ordinary overload, because the two belong together. */
+    private fun isFreeComposable(function: KtNamedFunction): Boolean =
+        functions.filter { it.name == function.name }.all { roles[it] == DeclarationRole.COMPOSABLE }
 
     private fun typesAndPreviews(): List<FileMember> {
         val sections = declarations.filter { it !in functions }.associateWith { sectionOf(it) }
@@ -424,7 +198,7 @@ private class FileLayout(
         }
         val (grouped, single) = sections.keys.partition { declaration -> groups.any { declaration in it } }
         return groups.map { region -> grouped.filter { it in region }.let { FileMember(checkNotNull(sections[it.first()]), it, region) } } +
-            single.mapNotNull { declaration -> sections[declaration]?.let { FileMember(it, listOf(declaration), region = null) } }
+            single.mapNotNull { declaration -> sections[declaration]?.let { FileMember(it, listOf(declaration)) } }
     }
 
     /** Null when nothing says where the declaration belongs. */
@@ -433,14 +207,14 @@ private class FileLayout(
         declaration in owner.main -> FileSection.MAIN
         declaration !is KtClassOrObject || roles[declaration] == DeclarationRole.UNKNOWN -> null
         declaration in owner.implementations -> FileSection.IMPLEMENTATION
-        roles[declaration] != DeclarationRole.ERROR_TEMPLATE -> sectionOfTypes ?: FileSection.RELATED_TYPES
-        declaration.name == baseName -> null
-        else -> sectionOfTypes ?: FileSection.ERROR_TEMPLATES
+        roles[declaration] != DeclarationRole.ERROR_TEMPLATE || hasFreeTypes -> FileSection.RELATED_TYPES
+        declaration.name == baseName && owner.misnamed == null -> null
+        else -> FileSection.ERROR_TEMPLATES
     }
 
     /** A region with a later overload of the main composable among other functions is an ordinary group. */
     private fun sectionOf(block: FunctionBlock): FileSection {
-        val operations = block.functions.filter { FunctionBand.of(it) != FunctionBand.PRIVATE }
+        val operations = block.functions.filter { FunctionBand.of(it) != FunctionBand.PRIVATE && it !in departing }
         val hasOnlyMain = operations.isNotEmpty() && operations.all { it in owner.main }
         val isMain = hasOnlyMain || mainBands.keys.firstOrNull() in block.functions
         return if (isMain) FileSection.MAIN else block.band.toSection()
@@ -448,12 +222,6 @@ private class FileLayout(
 
     private fun bandOf(function: KtNamedFunction): FunctionBand? =
         if (roles[function] == DeclarationRole.UNKNOWN) null else mainBands[function] ?: FunctionBand.of(function)
-
-    private fun FunctionBand.toSection(): FileSection = when (this) {
-        FunctionBand.PUBLIC -> FileSection.PUBLIC
-        FunctionBand.INTERNAL_OR_PROTECTED -> FileSection.INTERNAL
-        FunctionBand.PRIVATE -> FileSection.PRIVATE
-    }
 
     private fun misnamed(problem: FileOwner.Misnamed): FileProblem {
         val main = names.shown(problem.main)
@@ -480,7 +248,7 @@ private class FileLayout(
             names.described(move.anchor)
         }
         val message = "${names.described(member).replaceFirstChar { it.uppercase() }} stands ${if (move.isDown) "above" else "below"} " +
-            "$neighbor in $name. $ORDER_WHY Fix: ${fixes.fixOf(move)}."
+            "$neighbor in $name. $ORDER_WHY Fix: ${fixes.fixOf(member.declarations, member.region)}${helperHint(move)}."
         // A region has its first declaration too, because another region can have the same name, now or later.
         val identity = member.region?.let { "region ${it.name} ${member.main.label}" } ?: member.main.label
         return FileProblem("position $identity", member.region?.start ?: member.main.nameElement(), member.main, message)
@@ -492,22 +260,34 @@ private class FileLayout(
         val message = when (problem.kind) {
             RegionContentProblem.Kind.STARTS_WITH_HELPER ->
                 "$function starts $region in $name. Why: a reader should meet the operation before its details. " +
-                    "Fix: move ${names.shown(problem.functions)} below ${names.shown(problem.anchor)}" +
-                    "${fixes.deletion(problem.functions, problem.anchor)}."
+                    "Fix: ${fixes.fixOf(problem.functions)}."
 
             RegionContentProblem.Kind.OTHER_BAND ->
-                "$function is in $region of $name, which holds ${names.visibilityOf(problem.anchor)} functions. " +
+                "$function is in $region of $name, which holds ${contentOf(problem)}. " +
                     "Why: a region counts as one block in the order of the file, so it can't hold two of its sections. " +
-                    "Fix: ${fixes.leaveRegion(problem.function, problem.region)}."
+                    "Fix: ${fixes.fixOf(problem.functions, leaving = problem.region)}."
         }
         return problem("region content", problem.function, message)
     }
 
+    /** The main declaration can have another visibility than the functions that set the band of its region. */
+    private fun contentOf(problem: RegionContentProblem): String {
+        val band = checkNotNull(bandOf(problem.anchor))
+        val inside = functions.filter { it in problem.region && bandOf(it) == band }
+        val main = inside.find { it in owner.main && FunctionBand.of(it) != band }
+        val others = "${names.visibilityOf(problem.anchor, band)} functions"
+        return if (main == null) others else "$others and ${names.shown(main)}, the main declaration"
+    }
+
+    private fun helperHint(move: FileMove): String {
+        val isHelper = move.member.section == FileSection.PRIVATE && move.member.region == null
+        return if (isHelper && move.isDown && move.anchor.block != null) REGION_HINT else ""
+    }
+
     private fun overload(problem: SeparatedOverload): FileProblem {
-        val section = checkNotNull(order.blocks.find { problem.function in it.functions }).let { sectionOf(it) }
         val message = "${names.shown(problem.function)} is separated from its overload ${names.shown(problem.overload)} in $name. " +
             "Why: a reader who finds one overload takes it for the only one. " +
-            "Fix: ${fixes.joinOverloads(problem.moving, problem.place, section)}."
+            "Fix: ${fixes.fixOf(problem.moving)}."
         return problem("overload", problem.function, message)
     }
 
@@ -517,6 +297,7 @@ private class FileLayout(
     private fun KtDeclaration.nameElement(): PsiElement = (this as? KtNamedDeclaration)?.nameIdentifier ?: this
 
     private companion object {
+        const val REGION_HINT = ", or put it below the function it helps and wrap both in `// region <Name>` and `// endregion`"
         const val ORDER_WHY = "Why: a reader opens a file for its main declaration and reads down to the details, " +
             "so what stands out of this order hides what the file is for."
     }

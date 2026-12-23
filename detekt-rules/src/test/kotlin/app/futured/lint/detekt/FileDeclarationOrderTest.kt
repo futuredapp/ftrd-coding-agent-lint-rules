@@ -150,8 +150,8 @@ class FileDeclarationOrderTest {
                     private class Cache
                 """,
                 "StringExtensions.kt",
-                "`help()` below `a(Int)`",
-                "`b()` below `a(Int)`",
+                "`b()` and `help()` below `c()` in this order",
+                "`b()` below `c()`",
                 "`a(Int)` directly below `a()`",
                 "`Cache` above `a()`",
             )
@@ -217,7 +217,13 @@ class FileDeclarationOrderTest {
                 internal enum class Tab { ONE }
                 @Composable fun Search() = Content()
             """
-            assertMoves(code, "Search.kt", "`Content()` below `Search()`", "`Tab` below `Search()`", header = imports)
+            assertMoves(
+                code,
+                "Search.kt",
+                "`Tab` and `Content()` below `Search()` in this order",
+                "`Tab` below `Search()`",
+                header = imports,
+            )
             val good = """
                 @Composable internal fun Search() = Content()
                 class SearchState
@@ -241,7 +247,7 @@ class FileDeclarationOrderTest {
             assertMoves(
                 code,
                 "Search.kt",
-                "the region `Save` below `SearchState`",
+                "the region `Save` without `Search(String)` below `SearchState`",
                 "`Search(String)` directly below `Search()`",
                 header = imports,
             )
@@ -309,7 +315,9 @@ class FileDeclarationOrderTest {
             val expect = "expect fun platform(): String\nexpect class Search"
             assertThat(moves(untyped(expect, "Search.kt"))).containsExactly("`platform()` below `Search`")
             val actual = "actual fun platform() = 1\ndata class Args(val x: Int)\nactual typealias Search = String"
-            assertThat(moves(untyped(actual, "Search.ios.kt"))).containsExactly("`platform()` below `Search`", "`Args` below `Search`")
+            assertThat(
+                moves(untyped(actual, "Search.ios.kt")),
+            ).containsExactly("`Args` and `platform()` below `Search` in this order", "`Args` below `Search`")
         }
     }
 
@@ -395,7 +403,7 @@ class FileDeclarationOrderTest {
             assertMoves(
                 code,
                 "Search.kt",
-                "`Search()` above `Names`",
+                "`Search()` and `Content()` above `Names` in this order",
                 "`Content()` above `Names`",
                 header = imports,
             )
@@ -587,7 +595,7 @@ class FileDeclarationOrderTest {
             assertMoves(
                 code,
                 "Text.kt",
-                "`help()` below the region `Trim`, and `APreview()` out of that region, below `help()`",
+                "`help()` and `APreview()` below the region `Trim` in this order",
                 header = imports,
             )
         }
@@ -642,7 +650,7 @@ class FileDeclarationOrderTest {
             """
             assertThat(moves(untyped(imports + code, "Search.kt"))).containsExactly(
                 "`Tab` above `SearchPreview()`",
-                "`Search()` above `SearchPreview()`",
+                "`Search()` and `Tab` above `SearchPreview()` in this order",
             )
         }
 
@@ -718,6 +726,191 @@ class FileDeclarationOrderTest {
         }
 
         private fun identities(code: String, name: String) = findings(code, name).map { it.entity.signature }
+    }
+
+    @Nested
+    inner class OwnersAndFixes {
+
+        @Test
+        fun `the fixes of one report fit together in any order`() {
+            val code = """
+                internal fun b() = 1
+                private fun help() = 1
+                fun a() = 1
+                fun c() = 1
+            """
+            assertMoves(code, "Text.kt", "`b()` below `c()`", "`b()` and `help()` below `c()` in this order")
+        }
+
+        @Test
+        fun `an overload does not go between two others that belong together`() {
+            val code = """
+                fun find() = 1
+                private fun find(x: Int) = x
+                fun save() = 1
+                fun find(x: String) = x
+            """
+            assertMoves(code, "Text.kt", "`find(String)` directly below `find(Int)`")
+        }
+
+        @Test
+        fun `a region that two fixes empty is deleted with the last of them`() {
+            val code = """
+                fun a() = 1
+                fun c() = 1
+                // region Both
+                private class A
+                @Preview fun APreview() = 1
+                // endregion
+                fun b() = 1
+            """
+            assertMoves(
+                code,
+                "Text.kt",
+                "`A` above `a()`, and delete the region `Both` when nothing is left in it",
+                "`APreview()` below `b()`, and delete the region `Both` when nothing is left in it",
+                header = imports,
+            )
+        }
+
+        @Test
+        fun `sends no overload to where it is, and none above the main declaration`() {
+            val code = """
+                fun load() = 1
+                internal fun load(x: Int) = x
+                // region UI
+                fun load(x: String) = x
+                @Composable fun Ui() = Unit
+                // endregion
+            """
+            assertMoves(code, "Ui.kt", "`load()` directly below `load(String)`, and `load(Int)` below the region `UI`", header = imports)
+            val fixed = """
+                // region UI
+                fun load(x: String) = x
+                fun load() = 1
+                @Composable fun Ui() = Unit
+                // endregion
+                internal fun load(x: Int) = x
+            """
+            assertThat(messages(imports + fixed, "Ui.kt")).isEmpty()
+        }
+
+        @Test
+        fun `without a main declaration a type stands on either side of the composables, but above the functions`() {
+            val state = "data class State(val x: Int)\n"
+            val format = "fun format(s: State) = s\n"
+            val label = "@Composable internal fun Label(s: State) = s\n"
+            val publicLabel = "@Composable fun Label(s: State) = s\n"
+            listOf(state + format + label, label + state, state + publicLabel + format, publicLabel + state + format).forEach {
+                assertThat(messages(imports + it, "Widgets.kt")).describedAs(it).isEmpty()
+            }
+            assertMoves(format + state, "Widgets.kt", "`format()` below `State`")
+            assertMoves(format + state + publicLabel, "Widgets.kt", "`format()` below `State`", header = imports)
+            assertMoves(label + state + format, "Widgets.kt", "`Label()` below `format()`", header = imports)
+        }
+
+        @Test
+        fun `names the real mixture of a region with the main composable`() {
+            val code = """
+                // region All
+                @Composable internal fun Screen() = Unit
+                fun load() = 1
+                internal fun fetch() = 1
+                // endregion
+            """
+            assertThat(messages(imports + code, "Screen.kt")).singleElement().asString().startsWith(
+                "`fetch()`, an internal function, is in the region `All` of `Screen.kt`, " +
+                    "which holds public functions and `Screen()`, the main declaration.",
+            )
+        }
+
+        @Test
+        fun `a template that the file is named after still stands below its owner`() {
+            val template = "@IncludeErrors internal sealed interface SearchErrorTemplate\n"
+            val owner = "class Search { fun find() = 1 }"
+            val both = messages(imports + template + owner, "SearchErrorTemplate.kt")
+            assertThat(both).hasSize(2)
+            assertThat(both[0]).endsWith("Fix: move `SearchErrorTemplate` below `Search`.")
+            assertThat(
+                both[1],
+            ).startsWith("`SearchErrorTemplate.kt` is named after `SearchErrorTemplate`, but its main declaration is `Search`.")
+            val model = "data class SearchError(val x: Int)"
+            assertThat(messages(imports + template + model, "SearchErrorTemplate.kt")).isEmpty()
+        }
+
+        @Test
+        fun `a composable extension can be the main declaration`() {
+            listOf("String", "ColumnScope").forEach { receiver ->
+                val code = "interface ColumnScope\nprivate enum class Tab { ONE }\n@Composable fun $receiver.Screen() = Unit"
+                assertThat(messages(imports + code, "Screen.kt")).describedAs(receiver).singleElement().asString()
+                    .startsWith("`$receiver.Screen()`, the main declaration, stands below `ColumnScope`")
+            }
+            assertThat(messages("class A\nfun String.Screen() = 1", "Screen.kt")).isEmpty()
+        }
+
+        @Test
+        fun `a data class that is the only implementation stands before the other models`() {
+            val code = """
+                interface Catalog { fun page(): Page }
+                data class Page(val x: Int)
+                data class StaticCatalog(val page: Page) : Catalog { override fun page() = page }
+            """
+            assertMoves(code, "Catalog.kt", "`Page` below `StaticCatalog`")
+            val peers = code + "\ndata class OtherCatalog(val page: Page) : Catalog { override fun page() = page }"
+            assertThat(messages(peers, "Catalog.kt")).isEmpty()
+        }
+
+        @Test
+        fun `follows the bounds of type parameters and the signatures of nested types`() {
+            val result = "\nsealed interface SearchResult"
+            listOf(
+                "class Search<T : SearchResult>",
+                "class Search<T> where T : Any, T : List<SearchResult>",
+                "class Search { fun <T : SearchResult> find(): T? = null }",
+                "class Search { class Params(val result: SearchResult) }",
+                "class Search { interface A { interface B { fun x(): SearchResult } } }",
+            ).forEach { search ->
+                assertThat(messages(search + result, "Helpers.kt")).describedAs(search).singleElement().asString()
+                    .endsWith("Fix: rename the file to `Search.kt`.")
+            }
+            val nested = "class Search { fun find(): Result.Page? = null }\nsealed interface Result { class Page }"
+            assertThat(messages(nested, "Helpers.kt")).hasSize(1)
+        }
+
+        @Test
+        fun `reports the name of a file with one type and functions that are all about it, where ktlint does not`() {
+            val search = "class Search\n"
+            listOf(
+                "fun open(search: Search) = 1",
+                "fun createSearch() = Search()",
+                "fun Search.a() = 1\nfun open(x: List<Search>) = 1",
+            ).forEach {
+                assertThat(messages(search + it, "Helpers.kt")).describedAs(it).singleElement().asString()
+                    .contains("its main declaration is `Search`", "Fix: rename the file to `Search.kt` by hand")
+            }
+            assertThat(messages("object Search\nfun a(): Search = Search", "Helpers.kt")).hasSize(1)
+            // ktlint 1.8.0 reports these itself, see FilenameBorderTest in ktlint-rules.
+            listOf("fun createSearch(): Search = Search()", "fun Search.a() = 1", "fun all(): List<Search> = emptyList()").forEach {
+                assertThat(messages(search + it, "Helpers.kt")).describedAs(it).isEmpty()
+            }
+            assertThat(messages(search + "fun open(search: Search) = 1\nfun other() = 1", "Helpers.kt")).isEmpty()
+            assertThat(messages(search + "fun open(search: Search) = 1\nval limit = 1", "Helpers.kt")).isEmpty()
+            assertThat(
+                messages("data class User(val x: Int)\nfun toUser(x: Int) = User(x)\nfun name(user: User) = 1", "UserMapping.kt"),
+            ).isEmpty()
+        }
+
+        @Test
+        fun `without a classpath a fully qualified name is as certain as an import`() {
+            val code = """
+                @androidx.compose.ui.tooling.preview.Preview fun SearchPreview() = Unit
+                private class Names : androidx.compose.ui.tooling.preview.PreviewParameterProvider<Int>
+                fun a() = 1
+                fun b() = 1
+                fun c() = 1
+            """
+            assertThat(moves(untyped(code, "Things.kt"))).containsExactly("`SearchPreview()` below `c()`", "`Names` below `c()`")
+        }
     }
 
     private fun assertMoves(code: String, name: String, vararg expected: String, header: String = "") {
