@@ -23,6 +23,7 @@ internal class Anchors(
     private val movingRegions: List<Region>,
     private val outsiders: List<KtNamedFunction>,
     private val unplaced: List<KtNamedFunction>,
+    private val overloads: Overloads,
 ) {
     private val arrangement = moves.arrangement
 
@@ -59,7 +60,7 @@ internal class Anchors(
         val leaving = staying.filter { it.region == null && it.first in region && it.first != traveller.first }
             .filter { if (isAbove) it.section < traveller.section else it.section > traveller.section }
         // The late properties can be in the region by then, below the others.
-        val late = if (raised.isNeeded && leaving.any { it.section == Section.INITIALIZATION }) {
+        val late = if (raised.isNeeded && leaving.any { it.section <= Section.INITIALIZATION }) {
             staying.filter { it.section == Section.INITIALIZATION && it.first in raised.all() }
         } else {
             emptyList()
@@ -93,8 +94,8 @@ internal class Anchors(
         if (anchor.isAbove) return anchor
         val previous = staying.getOrNull(anchor.gap - 1)?.takeIf { it.section == traveller.section }
         val next = staying.getOrNull(anchor.gap)?.takeIf { it.section == traveller.section && isSteady(it, traveller) }
-        val namesAbove = previous?.functions.orEmpty().map { it.name }
-        return next?.takeIf { below -> below.functions.any { it.name in namesAbove } }
+        val above = overloads.keysOf(previous?.functions.orEmpty())
+        return next?.takeIf { below -> below.functions.any { overloads.keyOf(it) in above } }
             ?.let { pastOverloads(anchorAt(it.region ?: it, isAbove = false), traveller) } ?: anchor
     }
 
@@ -142,7 +143,7 @@ internal class Anchors(
             section > traveller.section || (region == null && section == traveller.section && traveller.isDown)
         }
         // The properties of a region without functions stay in it, so everything else goes below that region.
-        val isState = region != null && staying.any { it.section == Section.INITIALIZATION && it.first in region } &&
+        val isState = region != null && staying.any { it.section <= Section.INITIALIZATION && it.first in region } &&
             arrangement.members.none { other -> other.functions.any { it in region } }
         return anchorAt(region ?: member, isAbove && !(isState && traveller.section > Section.INITIALIZATION))
     }
