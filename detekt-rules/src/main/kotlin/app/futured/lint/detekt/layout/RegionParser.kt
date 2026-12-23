@@ -80,12 +80,41 @@ internal class Regions(
             roots.none { it.start.startOffset in declaration.startOffsetSkippingComments..other.startOffsetSkippingComments }
 
     /** Whether another region has the same name as [region], so that the name alone does not tell them apart. */
-    fun hasTwin(region: Region): Boolean =
-        generateSequence(roots) { level -> level.flatMap { it.nested }.ifEmpty { null } }.flatten().count { it.name == region.name } > 1
+    fun hasTwin(region: Region): Boolean = twinsOf(region).isNotEmpty()
+
+    /**
+     * How a message calls [region], so that the words fit no other region of the scope: "the outer region `Work`", for example.
+     * [start] is the shown name of the declaration it starts with. Regions that stand side by side differ in that one,
+     * but a region inside another one of its name can start with the same declaration.
+     */
+    fun shown(region: Region, start: String?): String {
+        val level = levelOf(region)
+        val isClear = twinsOf(region).none { level.isEmpty() || levelOf(it) == level }
+        return "the ${level}region ${if (region.name.isEmpty()) "without a name" else "`${region.name}`"}" +
+            if (isClear || start == null) "" else " that starts with $start"
+    }
 
     /** Whether a marker is missing in a way that a region might also hold [declaration]. */
     fun isExtentUnknownAt(declaration: KtDeclaration): Boolean =
         unknownExtents.any { it.contains(declaration.startOffsetSkippingComments) }
+
+    private fun twinsOf(region: Region): List<Region> =
+        generateSequence(roots) { level -> level.flatMap { it.nested }.ifEmpty { null } }.flatten()
+            .filter { it != region && it.name == region.name }.toList()
+
+    /** Where [region] stands among those of its name around it and inside it. Empty when there are none. */
+    private fun levelOf(region: Region): String {
+        val twins = twinsOf(region)
+        val around = twins.count { region.start.startOffset in it.start.startOffset..it.end.startOffset }
+        val hasInner = twins.any { it.start.startOffset in region.start.startOffset..region.end.startOffset }
+        return when {
+            around == 0 -> if (hasInner) "outer " else ""
+            !hasInner -> "inner "
+            around == 1 -> "2nd outermost "
+            around == 2 -> "3rd outermost "
+            else -> "${around + 1}th outermost "
+        }
+    }
 }
 
 private class RegionParser(
