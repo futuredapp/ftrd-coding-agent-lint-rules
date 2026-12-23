@@ -45,7 +45,7 @@ class ScreenNamePairingEntryPointTest {
                 "Why: people and agents find the contract, the component and the platform screens of a feature by their shared prefix. " +
                 "Fix: rename the function to CheckoutScreenUi, or take the contract it belongs to.",
         )
-        assertThat(finding.entity.signature).isEqualTo("PaymentScreenUi")
+        assertThat(finding.entity.signature).isEqualTo("PaymentScreenUi(shop.checkout.CheckoutScreen)")
         assertThat(finding.entity.location.source.line).isEqualTo(8)
     }
 
@@ -100,10 +100,6 @@ class ScreenNamePairingEntryPointTest {
             "@Composable fun MockCheckout(screen: CheckoutScreen) = Unit",
             "@Composable fun ScreenScaffold(screen: CheckoutScreen, content: @Composable () -> Unit) = Unit",
             "@Composable fun ScreenScaffold(screen: CheckoutScreen, topBar: (@Composable () -> Unit)?) = Unit",
-            "interface CartScreen\n\n@Composable fun Host(screen: CheckoutScreen, cart: CartScreen) = Unit",
-            "@Composable fun Pager(vararg screens: CheckoutScreen) = Unit",
-            "@Composable fun Pager(screens: List<CheckoutScreen>) = Unit",
-            "@Composable fun Transition(from: CheckoutScreen, to: CheckoutScreen) = Unit",
             "@Composable fun rememberTitle(screen: CheckoutScreen): String = screen.toString()",
             "fun track(screen: CheckoutScreen) = Unit",
         ],
@@ -121,7 +117,14 @@ class ScreenNamePairingEntryPointTest {
             "@Composable fun <T> Payment(screen: CheckoutScreen, item: T? = null) = Unit",
             "@Composable fun Payment(screen: CheckoutScreen, title: String) = Unit",
             "class Holder {\n    @Composable fun Payment(screen: CheckoutScreen) = Unit\n}",
-            "typealias Contract = CheckoutScreen",
+            "interface CartScreen\n\n@Composable fun Host(screen: CheckoutScreen, cart: CartScreen) = Unit",
+            "@Composable fun Pager(vararg screens: CheckoutScreen) = Unit",
+            "@Composable fun Pager(screens: List<CheckoutScreen>) = Unit",
+            "@Composable fun Transition(from: CheckoutScreen, to: CheckoutScreen) = Unit",
+            "@Composable fun CheckoutScreen.Render() = Unit",
+            "@Composable fun <T : CheckoutScreen> Render(screen: T) = Unit",
+            "@Composable fun Banner(screen: CheckoutScreen? = null) = Unit",
+            "class Look { class Modifier }\n\n@Composable fun Header(screen: CheckoutScreen, mode: Look.Modifier) = Unit",
         ],
     )
     fun `stays silent when a composable may be a child or the entry point`(unclear: String) {
@@ -228,5 +231,119 @@ class ScreenNamePairingEntryPointTest {
         val code = file("@Suppress(\"ScreenNamePairing\") @Composable fun PaymentScreenUi(screen: CheckoutScreen) = Unit")
 
         assertThat(lintScreenNames(code, CHECKOUT_SCREEN)).isEmpty()
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+        strings = [
+            "typealias Content = @Composable () -> Unit\n\n@Composable fun Frame(screen: CheckoutScreen, content: Content = {}) = Unit",
+            "typealias Content = @Composable () -> Unit\n\n@Composable fun Frame(screen: CheckoutScreen, content: Content?) = Unit",
+            "@Composable fun Frame(screen: CheckoutScreen, content: @Ui () -> Unit = {}) = Unit",
+            "@DayNight @Composable fun Showcase(screen: CheckoutScreen) = Unit",
+            "@DayNight annotation class Themes\n\n@Themes @Composable fun Showcase(screen: CheckoutScreen) = Unit",
+            "@Preview annotation class Themes\n\n@Themes @Composable fun Showcase(screen: CheckoutScreen) = Unit",
+            "@Composable fun Showcase(@Sample screen: CheckoutScreen) = Unit",
+        ],
+    )
+    fun `knows scaffolds and previews by their types, not by their names`(other: String) {
+        val code = """
+            |package shop.other
+            |
+            |import androidx.compose.runtime.Composable
+            |import androidx.compose.runtime.Composable as Ui
+            |import androidx.compose.ui.tooling.preview.Preview
+            |import androidx.compose.ui.tooling.preview.PreviewLightDark as DayNight
+            |import androidx.compose.ui.tooling.preview.PreviewParameter as Sample
+            |import shop.checkout.CheckoutScreen
+            |
+            |$other
+        """.trimMargin()
+
+        assertThat(lintScreenNames(code, CHECKOUT_SCREEN)).isEmpty()
+        assertThat(lintScreenNames(misnamed, CHECKOUT_SCREEN, code)).hasSize(1)
+    }
+
+    @Test
+    fun `does not take an annotation for a preview because of its name`() {
+        val code = file("annotation class PreviewOnly", "@PreviewOnly @Composable fun PaymentScreenUi(screen: CheckoutScreen) = Unit")
+
+        assertThat(lintScreenNames(code, CHECKOUT_SCREEN)).hasSize(1)
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+        strings = [
+            "@Composable fun Header(screen: CheckoutScreen, cart: Cart? = null) = Unit",
+            "@Composable fun Header(screen: CheckoutScreen) = GeneratedUi(screen)",
+            "@Generated @Composable fun Header(screen: CheckoutScreen) = Unit",
+            "@Composable fun Render(screen: CheckoutScreen) = GeneratedUi(screen)\n\n@Composable fun Header(screen: CheckoutScreen) = Unit",
+        ],
+    )
+    fun `stays silent when a type of a candidate does not resolve`(declarations: String) {
+        val code = """
+            |package shop.android
+            |
+            |import androidx.compose.runtime.Composable
+            |import platform.CartScreen as Cart
+            |import shop.checkout.CheckoutScreen
+            |
+            |$declarations
+        """.trimMargin()
+
+        assertThat(lintScreenNames(code, CHECKOUT_SCREEN, allowMissingTypes = true)).isEmpty()
+    }
+
+    @Test
+    fun `reports next to a composable of a missing type, with and without the contract in a comment`() {
+        listOf("// CheckoutScreen", "// nothing").forEach { comment ->
+            val widget = """
+                package shop.widget
+
+                $comment
+                @androidx.compose.runtime.Composable fun Widget(screen: MissingScreen) = Unit
+            """
+
+            assertThat(lintScreenNames(misnamed, CHECKOUT_SCREEN, widget, allowMissingTypes = true)).hasSize(1)
+        }
+    }
+
+    @Test
+    fun `takes an alias of a function type for a callback`() {
+        val code = file(
+            "typealias Close = () -> Unit",
+            "@Composable fun PaymentScreenUi(screen: CheckoutScreen, onClose: Close, onBack: Close?) = Unit",
+        )
+
+        assertThat(lintScreenNames(code, CHECKOUT_SCREEN)).hasSize(1)
+    }
+
+    @Test
+    fun `counts a candidate through an alias in a file that never names the contract`() {
+        val alias = "package shop.checkout\n\ntypealias Contract = CheckoutScreen"
+        val second = "@androidx.compose.runtime.Composable fun Second(screen: shop.checkout.Contract) = Unit"
+
+        assertThat(lintScreenNames(misnamed, CHECKOUT_SCREEN, alias)).hasSize(1)
+        assertThat(lintScreenNames(misnamed, CHECKOUT_SCREEN, alias, second)).isEmpty()
+    }
+
+    @Test
+    fun `reports when the expected name is taken in another package`() {
+        val other = "package shop.other\n\n@androidx.compose.runtime.Composable fun CheckoutScreenUi(title: String) = Unit"
+
+        assertThat(lintScreenNames(misnamed, CHECKOUT_SCREEN, other)).hasSize(1)
+    }
+
+    @Test
+    fun `gives overloads for two contracts two stable identities`() {
+        fun details(extra: String) = file(
+            "@Composable fun Details(screen: CheckoutScreen$extra) = Unit",
+            "@Composable fun Details(screen: shop.cart.CartScreen$extra) = Unit",
+        )
+
+        val identities = lintScreenNames(details(""), CHECKOUT_SCREEN, CART_SCREEN).map { it.entity.signature }
+
+        assertThat(identities).containsExactly("Details(shop.checkout.CheckoutScreen)", "Details(shop.cart.CartScreen)")
+        assertThat(lintScreenNames(details(", onClose: () -> Unit"), CHECKOUT_SCREEN, CART_SCREEN).map { it.entity.signature })
+            .isEqualTo(identities)
     }
 }

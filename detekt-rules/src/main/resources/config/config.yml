@@ -39,12 +39,9 @@ futured:
       - 'Component'
     entryPointSuffixes:
       - 'ScreenUi'
-    testDoubleWords:
-      - 'Preview'
-      - 'Mock'
-      - 'Fake'
-      - 'Stub'
+    testDoubleWords: ['Preview', 'Previews', 'Mock', 'Mocks', 'Fake', 'Fakes', 'Stub', 'Stubs']
     # Names that differ on purpose, such as 'com.example.CheckoutScreen=GuestCheckoutComponent'.
     aliases: []
-    # The same test folders as in detekt's default config, and the copy-paste screen scaffold of the KMP template.
-    excludes: ['**/test/**', '**/androidTest/**', '**/commonTest/**', '**/jvmTest/**', '**/androidUnitTest/**', '**/androidInstrumentedTest/**', '**/androidHostTest/**', '**/jsTest/**', '**/webTest/**', '**/iosTest/**', '**/_template/**', '**/_Template*']
+    # Every test source set, by its folder under src, so production code in a package named `test` is checked.
+    # And the copy-paste screen scaffold of the KMP template.
+    excludes: ['**/src/test*/**', '**/src/*Test*/**', '**/_template/**', '**/_Template*']

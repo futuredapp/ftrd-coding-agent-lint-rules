@@ -32,7 +32,8 @@ class ScreenNamePairingRunTest {
         write("src/commonMain/kotlin/shop/checkout/CheckoutScreen.kt", CHECKOUT_SCREEN)
         write("src/commonMain/kotlin/shop/checkout/PaymentComponent.kt", component)
 
-        assertThat(run(AnalysisMode.Full).map { it.entity.signature }).containsExactly("PaymentComponent\$PaymentComponent")
+        assertThat(run(AnalysisMode.Full).map { it.entity.signature })
+            .containsExactly("PaymentComponent\$PaymentComponent(shop.checkout.CheckoutScreen)")
         assertThat(run(AnalysisMode.Light)).isEmpty()
     }
 
@@ -61,8 +62,8 @@ class ScreenNamePairingRunTest {
     }
 
     @ParameterizedTest
-    @CsvSource("main, 1", "androidMain, 1", "commonMain, 1", "free, 0", "debug, 0")
-    fun `needs the entry point in a source set without variants`(sourceSet: String, findings: Int) {
+    @CsvSource("main, 1", "androidMain, 1", "commonMain, 1", "desktopMain, 0", "jvmMain, 0", "free, 0", "debug, 0")
+    fun `needs the entry point in a shared or an Android source set`(sourceSet: String, findings: Int) {
         write("src/main/kotlin/androidx/compose/runtime/Composable.kt", "package androidx.compose.runtime\n\nannotation class Composable")
         write("src/main/kotlin/shop/checkout/CheckoutScreen.kt", CHECKOUT_SCREEN)
         write(
@@ -87,6 +88,14 @@ class ScreenNamePairingRunTest {
             "src/test/kotlin/shop/PaymentComponent.kt",
             "src/commonTest/kotlin/shop/PaymentComponent.kt",
             "src/androidHostTest/kotlin/shop/PaymentComponent.kt",
+            "src/iosSimulatorArm64Test/kotlin/shop/PaymentComponent.kt",
+            "src/iosArm64Test/kotlin/shop/PaymentComponent.kt",
+            "src/nativeTest/kotlin/shop/PaymentComponent.kt",
+            "src/wasmJsTest/kotlin/shop/PaymentComponent.kt",
+            "src/androidDeviceTest/kotlin/shop/PaymentComponent.kt",
+            "src/androidTestDebug/kotlin/shop/PaymentComponent.kt",
+            "src/testDebug/kotlin/shop/PaymentComponent.kt",
+            "src/testFixtures/kotlin/shop/PaymentComponent.kt",
             "src/commonMain/kotlin/shop/_template/PaymentComponent.kt",
             "src/commonMain/kotlin/shop/_TemplateComponent.kt",
         ],
@@ -95,6 +104,20 @@ class ScreenNamePairingRunTest {
         write(path, "$CHECKOUT_SCREEN\n\n" + component.substringAfter("\n"))
 
         assertThat(run(AnalysisMode.Full)).isEmpty()
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+        strings = [
+            "src/commonMain/kotlin/com/example/test/PaymentComponent.kt",
+            "src/main/kotlin/com/example/commonTest/PaymentComponent.kt",
+            "src/latestMain/kotlin/com/example/PaymentComponent.kt",
+        ],
+    )
+    fun `checks production code in a package named like a test folder`(path: String) {
+        write(path, "$CHECKOUT_SCREEN\n\n" + component.substringAfter("\n"))
+
+        assertThat(run(AnalysisMode.Full)).hasSize(1)
     }
 
     private fun write(path: String, code: String) {

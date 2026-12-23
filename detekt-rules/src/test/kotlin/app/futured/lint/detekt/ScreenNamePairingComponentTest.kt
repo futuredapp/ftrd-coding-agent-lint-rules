@@ -2,6 +2,7 @@ package app.futured.lint.detekt
 
 import dev.detekt.test.TestConfig
 import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
@@ -40,7 +41,7 @@ class ScreenNamePairingComponentTest {
                 "Why: people and agents find the contract, the component and the platform screens of a feature by their shared prefix. " +
                 "Fix: rename the class to CheckoutComponent, or implement the contract it belongs to.",
         )
-        assertThat(finding.entity.signature).endsWith("\$PaymentComponent")
+        assertThat(finding.entity.signature).isEqualTo("PaymentComponent\$PaymentComponent(shop.checkout.CheckoutScreen)")
         assertThat(finding.entity.location.source.line).isEqualTo(3)
     }
 
@@ -112,7 +113,6 @@ class ScreenNamePairingComponentTest {
             "abstract class BaseComponent : CheckoutScreen",
             "object GuestCheckout : CheckoutScreen { override val actions = object : CheckoutScreen.Actions {} }",
             "interface GuestCheckoutScreen : CheckoutScreen",
-            "typealias Contract = CheckoutScreen",
             "fun checkout(actions: CheckoutScreen.Actions): CheckoutScreen = object : CheckoutScreen { override val actions = actions }",
             "class LoggingCheckout(screen: CheckoutScreen) : CheckoutScreen by screen",
         ],
@@ -284,5 +284,186 @@ class ScreenNamePairingComponentTest {
         """
 
         assertThat(lintScreenNames(code, CHECKOUT_SCREEN)).isEmpty()
+    }
+
+    @Test
+    fun `stays silent when a second contract comes through another supertype`() {
+        val code = """
+            package shop.checkout
+
+            import shop.cart.CartScreen
+
+            interface Paid : CartScreen
+
+            class SharedComponent(override val actions: CheckoutScreen.Actions, paid: Paid) : CheckoutScreen, Paid by paid
+        """
+
+        assertThat(lintScreenNames(code, CHECKOUT_SCREEN, CART_SCREEN)).isEmpty()
+    }
+
+    @Test
+    fun `takes a contract over the general one it extends`() {
+        val code = """
+            package shop.gift
+
+            interface BaseScreen
+
+            interface GiftScreen : BaseScreen
+
+            class PresentComponent : GiftScreen
+        """
+
+        assertThat(lintScreenNames(code).single().message).contains("its name is not GiftComponent.")
+    }
+
+    @Test
+    fun `counts an implementation through a base class`() {
+        val base = """
+            package shop.checkout
+
+            open class BaseComponent : Marker
+
+            interface Marker
+        """
+        val inherited = """
+            package shop.checkout
+
+            fun interface Unrelated {
+                fun run()
+            }
+
+            class GuestComponent(screen: CheckoutScreen) : Wrapper(screen)
+
+            abstract class Wrapper(screen: CheckoutScreen) : CheckoutScreen by screen
+        """
+
+        assertThat(lintScreenNames(misnamed, CHECKOUT_SCREEN, base)).hasSize(1)
+        assertThat(lintScreenNames(misnamed, CHECKOUT_SCREEN, inherited)).isEmpty()
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["import platform.CartScreen as Cart", "import platform.Tracked as Cart"])
+    fun `stays silent when a supertype does not resolve, whatever its name`(missing: String) {
+        val code = """
+            package shop.checkout
+
+            $missing
+
+            class SharedComponent(override val actions: CheckoutScreen.Actions) : CheckoutScreen, Cart
+        """
+
+        assertThat(lintScreenNames(code, CHECKOUT_SCREEN, allowMissingTypes = true)).isEmpty()
+    }
+
+    @Test
+    fun `reports next to a class whose own supertype does not resolve`() {
+        val code = """
+            package shop.checkout
+
+            // CheckoutScreen
+            class Widget : MissingScreen
+
+            class PaymentComponent(override val actions: CheckoutScreen.Actions) : CheckoutScreen
+        """
+
+        assertThat(lintScreenNames(code, CHECKOUT_SCREEN, allowMissingTypes = true)).hasSize(1)
+    }
+
+    @Test
+    fun `takes a test double word only as a whole word`() {
+        val code = """
+            package shop.checkout
+
+            class GiftComponent(override val actions: CheckoutScreen.Actions) : CheckoutScreen
+        """
+        val second = """
+            package shop.checkout
+
+            class MockingbirdComponent(override val actions: CheckoutScreen.Actions) : CheckoutScreen
+        """
+
+        assertThat(lintScreenNames(code, CHECKOUT_SCREEN, second)).isEmpty()
+        assertThat(lintScreenNames(second, CHECKOUT_SCREEN)).hasSize(1)
+    }
+
+    @Test
+    fun `sees through a type alias of the contract`() {
+        val code = """
+            package shop.checkout
+
+            private typealias Contract = CheckoutScreen
+
+            class PaymentComponent(override val actions: CheckoutScreen.Actions) : Contract
+
+            @androidx.compose.runtime.Composable
+            fun PaymentScreenUi(screen: Contract) = Unit
+        """
+
+        assertThat(lintScreenNames(code, CHECKOUT_SCREEN)).hasSize(2)
+    }
+
+    @Test
+    fun `counts an implementation through an alias in a file that never names the contract`() {
+        val alias = "package shop.checkout\n\ntypealias Contract = CheckoutScreen"
+        val second = """
+            package shop.checkout
+
+            object Second {
+                fun create(contract: Contract): Contract = object : Contract by contract {}
+            }
+        """
+
+        assertThat(lintScreenNames(misnamed, CHECKOUT_SCREEN, alias)).hasSize(1)
+        assertThat(lintScreenNames(misnamed, CHECKOUT_SCREEN, alias, second)).isEmpty()
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+        strings = [
+            "package shop.other\n\nclass CheckoutComponent",
+            "package shop.checkout\n\nclass Holder { private class CheckoutComponent }",
+        ],
+    )
+    fun `reports when the expected name is taken in another scope`(other: String) {
+        assertThat(lintScreenNames(misnamed, CHECKOUT_SCREEN, other)).hasSize(1)
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+        strings = [
+            "object CheckoutComponent",
+            "typealias CheckoutComponent = String",
+            "class CheckoutComponent : shop.gift.CheckoutScreen",
+        ],
+    )
+    fun `stays silent when the expected name is taken in the package`(other: String) {
+        val gift = "package shop.gift\n\ninterface CheckoutScreen"
+
+        assertThat(lintScreenNames(misnamed, CHECKOUT_SCREEN, gift, "package shop.checkout\n\n$other")).isEmpty()
+    }
+
+    @Test
+    fun `accepts every Kotlin identifier in an alias`() {
+        val code = """
+            package shop.`in`
+
+            interface ÜberScreen
+
+            class GastComponent : ÜberScreen
+        """
+
+        assertThat(lintScreenNames(code)).hasSize(1)
+        listOf("shop.in.ÜberScreen=GastComponent", "shop.`in`.ÜberScreen=`GastComponent`").forEach {
+            assertThat(lintScreenNames(code, config = TestConfig("aliases" to listOf(it)))).isEmpty()
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["contractSuffixes", "componentSuffixes", "entryPointSuffixes"])
+    fun `rejects a missing or blank suffix`(option: String) {
+        listOf(emptyList(), listOf("")).forEach { suffixes ->
+            assertThatThrownBy { lintScreenNames("class Anything", config = TestConfig(option to suffixes)) }
+                .hasStackTraceContaining("futured > ScreenNamePairing > $option")
+        }
     }
 }

@@ -25,9 +25,20 @@ private val COMPOSE_UI = """
 private val COMPOSE_PREVIEW = """
     package androidx.compose.ui.tooling.preview
 
+    @Repeatable
+    annotation class Preview
+
+    @Preview
+    @Preview
     annotation class PreviewLightDark
 
     annotation class PreviewParameter
+""".trimIndent()
+
+internal val CART_SCREEN = """
+    package shop.cart
+
+    interface CartScreen
 """.trimIndent()
 
 internal val CHECKOUT_SCREEN = """
@@ -42,11 +53,22 @@ internal val CHECKOUT_SCREEN = """
 
 private val environment: KotlinEnvironmentContainer = createEnvironment()
 
-/** Findings in [code]. [others] are further files of the same compilation, which the rule can look up but does not visit. */
+/**
+ * Findings in [code]. [others] are further files of the same compilation, which the rule can look up but does not visit.
+ * [allowMissingTypes] lets [code] use types that do not exist, as in a compilation with a missing dependency.
+ */
 internal fun lintScreenNames(
     code: String,
     vararg others: String,
     config: TestConfig = TestConfig(),
     environment: KotlinEnvironmentContainer = app.futured.lint.detekt.environment,
-): List<Finding> = ScreenNamePairing(config)
-    .lintWithContext(environment, code.trimIndent(), COMPOSE, COMPOSE_UI, COMPOSE_PREVIEW, *others.map { it.trimIndent() }.toTypedArray())
+    allowMissingTypes: Boolean = false,
+): List<Finding> {
+    val files = listOf(COMPOSE, COMPOSE_UI, COMPOSE_PREVIEW) + others.map { it.trimIndent() }
+    return ScreenNamePairing(config).lintWithContext(
+        environment,
+        code.trimIndent(),
+        *files.toTypedArray(),
+        allowCompilationErrors = allowMissingTypes,
+    )
+}
