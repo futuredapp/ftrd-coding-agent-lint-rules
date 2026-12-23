@@ -44,6 +44,7 @@ internal class Regions(
     val roots: List<Region>,
     val problems: List<RegionProblem>,
     private val unknownExtents: List<TextRange>,
+    private val isNoSeparator: (KtDeclaration) -> Boolean = { false },
 ) {
     /** The regions around [declaration], from the outermost to the innermost one. Empty outside every region. */
     fun pathTo(declaration: KtDeclaration): List<Region> =
@@ -65,9 +66,12 @@ internal class Regions(
         return emptied(roots)
     }
 
-    /** Whether [other] is the next declaration after [declaration], with no region between them, not even an empty one. */
+    /**
+     * Whether [other] is the next declaration after [declaration], with no region between them, not even an empty one.
+     * What [isNoSeparator] holds for does not count.
+     */
     fun areAdjacent(declaration: KtDeclaration, other: KtDeclaration): Boolean =
-        declaration.siblings(forward = true, withItself = false).firstOrNull { it is KtDeclaration } == other &&
+        declaration.siblings(forward = true, withItself = false).firstOrNull { it is KtDeclaration && !isNoSeparator(it) } == other &&
             roots.none { it.start.startOffset in declaration.startOffsetSkippingComments..other.startOffsetSkippingComments }
 
     /** Whether another region has the same name as [region], so that the name alone does not tell them apart. */
@@ -110,6 +114,7 @@ internal class Regions(
 
 private class RegionParser(
     private val scope: PsiElement,
+    private val isNoSeparator: (KtDeclaration) -> Boolean,
 ) {
     private val fileText: String by lazy(LazyThreadSafetyMode.NONE) { scope.containingFile.text }
     private val declarations = scope.children.filterIsInstance<KtDeclaration>()
@@ -121,7 +126,7 @@ private class RegionParser(
     fun parse(): Regions {
         scope.firstChild?.siblings()?.forEach { read(it) }
         while (open.isNotEmpty()) dropUnclosed(scope.textRange.endOffset)
-        return Regions(roots, problems.sortedBy { it.marker.startOffset }, unknownExtents)
+        return Regions(roots, problems.sortedBy { it.marker.startOffset }, unknownExtents, isNoSeparator)
     }
 
     private fun read(element: PsiElement) {
@@ -230,5 +235,8 @@ private class RegionParser(
  * Its partner in the scope is then reported as unclosed or orphaned.
  *
  * Known gap: an ordinary comment that starts with the word "region" reads as a marker, as it does in the IDE.
+ *
+ * [isNoSeparator] tells which declarations keep the two functions around them adjacent, see [Regions.areAdjacent]. By default none.
  */
-internal fun parseRegions(scope: PsiElement): Regions = RegionParser(scope).parse()
+internal fun parseRegions(scope: PsiElement, isNoSeparator: (KtDeclaration) -> Boolean = { false }): Regions =
+    RegionParser(scope, isNoSeparator).parse()

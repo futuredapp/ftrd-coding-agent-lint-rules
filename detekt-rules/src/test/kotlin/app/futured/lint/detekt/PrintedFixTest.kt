@@ -31,12 +31,8 @@ class PrintedFixTest {
                         it.message
                     },
                 ).describedAs("after ${klass.lastFix}\n$klass").noneMatch { "holds no declaration" in it }
-                val (waiting, solvable) = found.partition { it.signature == klass.lastSignature && isBelowHelpers(klass) }
-                assertThat(
-                    solvable.map {
-                        it.signature
-                    },
-                ).describedAs("round $round, after ${klass.lastFix}\n$klass").doesNotContain(klass.lastSignature)
+                assertThat(found.map { it.signature }).describedAs("round $round, after ${klass.lastFix}\n$klass")
+                    .doesNotContain(klass.lastSignature)
                 if (klass.hadOneFinding &&
                     !isInterfaceRegionLeftBehind(klass, found.first())
                 ) {
@@ -44,8 +40,9 @@ class PrintedFixTest {
                         "after ${klass.lastFix}\n$klass\n${found.first().message}"
                 }
                 klass.hadOneFinding = found.size == 1
-                val next = (solvable + waiting).first()
+                val next = found.first()
                 runCatching { klass.apply(next) }.onFailure { throw AssertionError("${next.message}\n$klass", it) }
+                assertKeepsMembers(listOf(originals[index]), listOf(klass))
             }
         }
 
@@ -80,6 +77,20 @@ class PrintedFixTest {
         }
 
         assertThat(leftovers.take(SHOWN)).describedAs("${leftovers.size} in all").isEmpty()
+    }
+
+    @Test
+    fun `an extension getter adds no finding and takes none away`() {
+        val classes = Random(SEED).let { random -> List(CLASSES) { RandomClass(random).fixed() } }
+        val without = classes.map { it.withoutExtensionGetters() }
+        assertThat(classes.zip(without).count { (one, other) -> one.members != other.members }).isGreaterThan(CLASSES / 4)
+
+        fun signatures(all: List<FixedClass>) = findings(all).mapValues { (_, found) ->
+            // A region that held only extension getters is empty without them.
+            found.map { it.signature }.filterNot { "region marker empty" in it }
+        }.filterValues { it.isNotEmpty() }
+
+        assertThat(signatures(classes)).isEqualTo(signatures(without))
     }
 
     /** Like the two tests above, with fewer classes for each combination of switches. */
@@ -260,17 +271,6 @@ class PrintedFixTest {
         klass.lastFix.orEmpty().substringBefore(", in\n").contains(" directly ") && found.message.startsWith("The region ") &&
             ", the implementation of an interface, stands above " in found.message
 
-    /**
-     * `execute()` stands below the properties and constructors already.
-     * It is the first function once the fixes of those above them are done too.
-     */
-    private fun isBelowHelpers(klass: FixedClass): Boolean {
-        val functions = klass.members.filter { "fun " in it }
-        val aboveState = klass.members.take(klass.members.indexOfLast { it.isInitialization() || it.startsWith("constructor") } + 1)
-        val entryPoint = functions.find { it.endsWith("execute() = Unit") || it.endsWith("build() = Unit") }
-        return entryPoint != null && entryPoint !in aboveState && functions.first() in aboveState
-    }
-
     private fun assertKeepsMembers(originals: List<FixedClass>, classes: List<FixedClass>) {
         originals.zip(classes).forEach { (before, after) ->
             val members = before.members
@@ -358,7 +358,7 @@ private class RandomClass(
         val id = number++
         val name = listOf("load", "find", "String.load", "help$id", "save$id").random(random)
         val function = "fun $name(p: P$id) = 1"
-        lines += when (random.nextInt(12)) {
+        lines += when (random.nextInt(13)) {
             0 -> "val v$id = 1"
             1 -> if (random.nextBoolean()) "init { }" else "val v$id get() = 1"
             2 -> "class T$id { }"
@@ -366,6 +366,7 @@ private class RandomClass(
             4, 5 -> overrides.removeRandom()?.let { "override fun $it() = Unit" } ?: function
             6 -> "internal $function"
             7, 8 -> "private $function"
+            12 -> "val String.g$id get() = 1"
             else -> function
         }
     }
@@ -399,20 +400,17 @@ private class FixedClass(
 
     fun copy() = FixedClass(code, kind, supertypes)
 
+    fun withoutExtensionGetters() = FixedClass(code.filterNot { it.isExtensionGetter() }, kind, supertypes)
+
     fun apply(found: Found) = apply(listOf(found))
 
     /** Applies the fixes of [all], which are from one report, in this order. */
     fun apply(all: List<Found>) {
-        // Moving the properties up joins them, but the member above them can also be out of place for another reason.
-        lastSignature =
-            all.last().signature.takeUnless {
-                " up to the other properties" in fixOf(all.last()) || UP_TO_ENTRIES in fixOf(all.last()) ||
-                    " to the top of the class" in fixOf(all.last())
-            }
+        lastSignature = all.last().signature
         lastFix = all.joinToString("\n") { fixOf(it) } + ", in\n$this\n"
         moved.clear()
         // Every name means what it does before the fixes, so all of them are read first.
-        all.map { read(fixOf(it)) }.forEach { it() }
+        all.map { read(fixOf(it), lines[it.line]) }.forEach { it() }
     }
 
     /** The first way to fix it, without explanations. */
@@ -420,7 +418,8 @@ private class FixedClass(
         .substringBefore(". The interface overrides ").substringBefore(", or put it below").replace(", or into a region of its own", "")
         .removeSuffix(", and keep the properties and `init` blocks in their order")
 
-    private fun read(fix: String): () -> Unit {
+    /** Reads the [fix] of a finding at the line [reported]. */
+    private fun read(fix: String, reported: Line): () -> Unit {
         val emptied = DELETE.findAll(fix).toList().flatMap { match -> namesIn(match.groupValues[1]) }.map { regionNamed(it) }
         val steps = mutableListOf<() -> Unit>()
         var source: Markers? = null
@@ -430,8 +429,11 @@ private class FixedClass(
             // Something that makes room only leaves the region if another fix has not taken it out yet.
             val leaves = if (from == "that region") source else from.ifEmpty { null }?.let { regionNamed(it) }
             val isMakingRoom = leaves != null && steps.isNotEmpty()
-            val moving = readMoving(what, place, leaves)
-            val putting = readPlace(place)
+            val (moving, putting) = if (LATE.containsMatchIn(place)) {
+                readRaise(what, place, reported)
+            } else {
+                readMoving(what, leaves) to readPlace(place)
+            }
             steps += {
                 val whatMoves = moving().filter { !isMakingRoom || it in linesOf(checkNotNull(leaves)) }
                 if (whatMoves.isNotEmpty()) {
@@ -451,13 +453,41 @@ private class FixedClass(
         }
     }
 
-    /** Reads what moves, and returns what finds its lines when it does. By then a region can hold more or less. */
-    private fun readMoving(what: String, place: String, from: Markers?): () -> List<Line> {
-        if (LATE.containsMatchIn(place)) {
-            // The late properties and `init` blocks are always the last ones, and the fix says how many.
-            val count = Regex("^the (\\d+) properties").find(what)?.groupValues?.get(1)?.toInt() ?: 1
-            return lines.filter { it.text.isInitialization() }.takeLast(count).let { late -> { late } }
+    /** Reads what moves up to the other properties, and where that is. */
+    private fun readRaise(what: String, place: String, reported: Line): Pair<() -> List<Line>, () -> Int> {
+        val late = readLate(what, reported)
+        return { late } to readTop(place, late.first())
+    }
+
+    /** Reads the properties and `init` blocks that move up. They end with the one [reported], and the fix says how many they are. */
+    private fun readLate(what: String, reported: Line): List<Line> {
+        val group = GROUP.matchEntire(what)?.destructured
+        val upToReported = lines.take(lines.indexOf(reported) + 1).filter { it.text.isInitialization() }
+        if (group == null) {
+            check(reported in linesNamed(what)) { "$what is not ${reported.text}" }
+            return listOf(reported)
         }
+        val (count, first, last) = group
+        val late = upToReported.takeLast(count.toInt())
+        check(late.first() in linesNamed(first)) { "$first is not ${late.first().text}" }
+        check(if (last == "this `init` block") reported.text == INIT else reported in linesNamed(last)) { "$last is not ${reported.text}" }
+        return late
+    }
+
+    /** Reads the place above the functions, below what stands above the [first] late property now. */
+    private fun readTop(place: String, first: Line): () -> Int {
+        if (place.startsWith("to the top of the class")) return { 0 }
+        val above = lines.take(lines.indexOf(first))
+        val last = if (place.startsWith("up to the other properties")) {
+            above.last { it.text.isInitialization() }
+        } else {
+            above.single { it.text == ENTRIES }
+        }
+        return { lines.indexOf(last) + 1 }
+    }
+
+    /** Reads what moves, and returns what finds its lines when it does. By then a region can hold more or less. */
+    private fun readMoving(what: String, from: Markers?): () -> List<Line> {
         val items = ITEM.findAll(what).toList()
         // Every `init` block has the same name, so all members of the list are read together.
         val members = membersNamed(items.map { it.groupValues[1] }.filterNot { it.matches(REGION) }, from).toMutableList()
@@ -491,8 +521,6 @@ private class FixedClass(
 
     /** Reads a place, and returns what finds the index in the lines, between those that also go there. */
     private fun readPlace(place: String): () -> Int {
-        if (place.startsWith("up to the other properties")) return { lines.indexOfLast { it.text.isInitialization() } + 1 }
-        if (LATE.containsMatchIn(place)) return { lines.indexOfFirst { it.text == ENTRIES } + 1 }
         if (place.startsWith("to the end of the class") && !TARGET.matches(place)) {
             val (after, before) = Regex(
                 "(?:, after (.+?))??(?:(?:,| and) before (.+))?, which.*",
@@ -605,7 +633,6 @@ private class FixedClass(
 
     private companion object {
         const val INIT = "init { }"
-        const val UP_TO_ENTRIES = " up, directly below the enum entries"
         val REGION = Regex("^the (?:$LEVEL)?region .*")
         const val LEVEL = "outer |inner |\\d+(?:nd|rd|th) outermost "
         const val MEMBER = "the enum entries|the final `init` block|the `init` block|the companion object|the secondary constructor|`[^`]+`"
@@ -616,6 +643,7 @@ private class FixedClass(
         val KIND = Regex("the \\d+ (public|internal or protected|private) functions")
         val START_OF_KIND = mapOf("public" to "fun ", "internal or protected" to "internal fun ", "private" to "private fun ")
         val LATE = Regex("^to the top of the class(?!, above)|^up to the other properties|^up, directly below the enum entries")
+        val GROUP = Regex("the (\\d+) properties and `init` blocks from ($MEMBER) to ($MEMBER|this `init` block), in their order,")
         val TWIN = Regex("the ($LEVEL|)region `([^`]+)`(?: that starts with ($MEMBER))?")
         val NAME = Regex("$REGION_NAME|$MEMBER")
         val DELETE = Regex(", and delete ($LIST)(?:, which (?:is|are) then empty| once (?:it is|they are) empty)")
@@ -631,4 +659,6 @@ private class FixedClass(
     }
 }
 
-private fun String.isInitialization() = startsWith("val ") || startsWith("init ")
+private fun String.isInitialization() = (startsWith("val ") && !isExtensionGetter()) || startsWith("init ")
+
+private fun String.isExtensionGetter() = startsWith("val String.")

@@ -11,6 +11,7 @@ import org.jetbrains.kotlin.psi.KtDeclaration
 import org.jetbrains.kotlin.psi.KtEnumEntry
 import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.jetbrains.kotlin.psi.KtObjectDeclaration
+import org.jetbrains.kotlin.psi.KtProperty
 import org.jetbrains.kotlin.psi.KtSecondaryConstructor
 
 /** How the messages call the members of one class with these [functions]. */
@@ -51,6 +52,8 @@ internal class MemberNames(
         declaration is KtEnumEntry -> "the enum entries"
 
         declaration is KtObjectDeclaration && declaration.isCompanion() -> "the companion object"
+
+        declaration is KtProperty -> "`${declaration.callableName}`"
 
         else -> "`${declaration.name}`"
     }
