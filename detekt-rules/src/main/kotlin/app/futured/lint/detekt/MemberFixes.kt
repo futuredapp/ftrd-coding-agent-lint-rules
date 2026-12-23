@@ -223,13 +223,15 @@ internal class MemberFixes(
     private fun movedPart(member: Member): String {
         val region = member.region ?: return names.shown(member.declarations)
         val inside = arrangement.members.filter { it != member && it.first in region }
+        val ignored = plan.stayingBehind.filter { it in region }
         // The properties that move up to one in this region stay with it.
         val late = if (plan.raised.isNeeded && inside.any { it.section <= Section.INITIALIZATION }) {
             plan.raised.all().filter { it !in region }
         } else {
             emptyList()
         }
-        val others = inside.map { names.shown(it) } + late.map { names.shown(it, isLast = names.isFinalInitializer(it)) }
+        val left = (inside.map { it.main } + ignored).sortedBy { it.textOffset }
+        val others = left.map { names.shown(it) } + late.map { names.shown(it, isLast = names.isFinalInitializer(it)) }
         return names.shown(region) + if (others.isEmpty()) "" else " without ${names.listed(others)}"
     }
 

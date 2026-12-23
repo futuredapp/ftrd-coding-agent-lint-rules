@@ -23,6 +23,7 @@ internal class Anchors(
     private val movingRegions: List<Region>,
     private val outsiders: List<KtNamedFunction>,
     private val unplaced: List<KtNamedFunction>,
+    private val ignored: List<KtDeclaration>,
     private val overloads: Overloads,
 ) {
     private val arrangement = moves.arrangement
@@ -160,6 +161,7 @@ internal class Anchors(
         val next = staying.getOrNull(anchor.gap)
         val hasLeavers = (anchor.target as? Region)?.let { leavingFrom(it, anchor.isAbove, traveller).isNotEmpty() } == true
         val between = unplacedBetween(previous, next)
+        val isFirst = previous == null && between.isNotEmpty() && !hasIgnored(between.first(), isAbove = true)
         if (between.isEmpty() || hasLeavers) return anchor
         return when {
             traveller.section == Section.INTERFACES || (traveller.section > Section.INTERFACES) == anchor.isAbove ->
@@ -168,7 +170,7 @@ internal class Anchors(
             traveller.section > Section.INTERFACES -> belowUnplaced(anchor, traveller, between.last())
 
             else -> previous?.let { steadyNextTo(it, traveller) }?.takeIf { !it.isAbove }
-                ?: Anchor(edgeOf(between.first()), isAbove = true, anchor.gap, isAtEnd = previous == null)
+                ?: Anchor(edgeOf(between.first()), isAbove = true, anchor.gap, isAtEnd = isFirst)
         }
     }
 
@@ -178,6 +180,7 @@ internal class Anchors(
         val next = staying.getOrNull(anchor.gap)
         // The regions that these overrides get go above an internal function that stays, so they are not in the way of the private ones.
         val isFarBelow = traveller.section <= Section.PRIVATE && previous != null && previous.section > Section.INTERFACES
+        val isLast = next == null && !hasIgnored(last, isAbove = false)
         // A property that moves up can stand below these overrides. Then only the end of the class is right before that and after it.
         val isBeforeRaised = raised.isNeeded && staying.any { it.offset > last.startOffsetSkippingComments }
         return when {
@@ -186,9 +189,13 @@ internal class Anchors(
             next == null && isBeforeRaised -> Anchor(null, isAbove = false, anchor.gap, isLower = true)
 
             else -> next?.let { steadyNextTo(it, traveller) }?.takeIf { it.isAbove }?.copy(isLower = true)
-                ?: Anchor(edgeOf(last), isAbove = false, anchor.gap, isLower = true, isAtEnd = next == null)
+                ?: Anchor(edgeOf(last), isAbove = false, anchor.gap, isLower = true, isAtEnd = isLast)
         }
     }
+
+    /** Whether a member without a place stands beyond [function]. Then what goes next to the function need not go beyond that one too. */
+    private fun hasIgnored(function: KtNamedFunction, isAbove: Boolean): Boolean =
+        ignored.any { (it.startOffset < function.startOffset) == isAbove }
 
     private fun steadyNextTo(member: Member, traveller: Traveller): Anchor? =
         if (isSteady(member, traveller)) anchorNextTo(member, traveller) else null

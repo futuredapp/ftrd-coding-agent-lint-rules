@@ -1,7 +1,6 @@
 package app.futured.lint.detekt
 
 import app.futured.lint.detekt.layout.FunctionBlock
-import app.futured.lint.detekt.layout.FunctionOrder
 import app.futured.lint.detekt.layout.OverloadPlace
 import app.futured.lint.detekt.layout.Region
 import app.futured.lint.detekt.layout.Regions
@@ -10,7 +9,7 @@ import app.futured.lint.detekt.layout.Regions
 internal class ClassMoves(
     val arrangement: Arrangement,
     private val regions: Regions,
-    private val order: FunctionOrder,
+    private val overloads: Overloads,
 ) {
     val all: List<Move> = arrangement.outOfPlace.map { moveOf(it) }
 
@@ -36,7 +35,7 @@ internal class ClassMoves(
 
     /** The place of a [member] next to its overloads that are in their place. */
     fun overloadPlaceOf(member: Member): OverloadPlace? =
-        member.block?.let { order.placeIn(arrangement.inPlace.mapNotNull { other -> other.block }, it) }
+        member.block?.let { overloads.placeIn(arrangement.inPlace.mapNotNull { other -> other.block }, it) }
 
     /**
      * Whether a function can't go below the last property, so that the property has to move up instead.

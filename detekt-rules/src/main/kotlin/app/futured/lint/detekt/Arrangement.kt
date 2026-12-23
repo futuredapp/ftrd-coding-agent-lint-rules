@@ -50,6 +50,7 @@ internal class Arrangement(
  * [first] is its first declaration, [main] the one that stands for it.
  */
 internal class Member(
+    /** Where it belongs, see [LayoutChecks.placeOf]. */
     val section: Section,
     val first: KtDeclaration,
     val region: Region? = null,
@@ -57,6 +58,8 @@ internal class Member(
     val block: FunctionBlock? = null,
     /** Helpers at the start of the [region]. They have to move, so nothing is out of place because of them. */
     private val leadingHelpers: Set<KtNamedFunction> = emptySet(),
+    /** What it is, for the words of a message. */
+    val kind: Section = section,
 ) {
     val main: KtDeclaration = block?.takeIf { region == null }?.main ?: first
     val declarations: List<KtDeclaration> = functions.ifEmpty { listOf(first) }

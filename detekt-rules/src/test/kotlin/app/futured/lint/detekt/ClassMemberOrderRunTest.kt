@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.EnumSource
+import org.junit.jupiter.params.provider.ValueSource
 import java.io.File
 import java.nio.file.Path
 import kotlin.io.path.Path
@@ -122,6 +123,27 @@ class ClassMemberOrderRunTest {
 
         assertThatThrownBy { run(overrides = "futured:\n  useCaseContracts: ['UseCase']") }
             .hasStackTraceContaining("'UseCase' in futured > useCaseContracts is not valid.")
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+        strings = ["checkInitialization", "checkFunctionOrder", "checkTypePlacement", "checkOverloads", "checkUseCaseEntryPoint"],
+    )
+    fun `an override in a config file switches one part of the order off`(switch: String) {
+        val code = """
+            package com.example.core.usecase
+            interface UseCase { fun execute() }
+            class Initialization { fun load() = 1; val a = 1 }
+            class Functions { private fun help() = 1; fun load() = help() }
+            class Types { companion object; class Args }
+            class Overloads { fun load() = 1; fun find() = 1; fun load(id: Int) = id }
+            class EntryPoint : UseCase { fun help() = Unit; override fun execute() = help() }
+        """.trimIndent()
+        file("src/main/kotlin/A.kt", code)
+
+        assertThat(run()).hasSize(5)
+        val left = run(overrides = "futured:\n  ClassMemberOrder:\n    $switch: false")
+        assertThat(left).hasSize(4).noneMatch { ".${switch.removePrefix("check").take(5)}" in it.location.toString() + it.entity.signature }
     }
 
     @Test
