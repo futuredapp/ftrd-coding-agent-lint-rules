@@ -21,56 +21,6 @@ import org.jetbrains.kotlin.psi.KtTypeAlias
 import org.jetbrains.kotlin.psi.psiUtil.startOffset
 import org.jetbrains.kotlin.psi.psiUtil.startOffsetSkippingComments
 
-/** How the messages call the members and regions of one class. */
-internal class InterfaceRegionNames(
-    private val body: KtClassBody,
-    private val groups: InterfaceGroups,
-) {
-    private val overloadedNames = groups.functions.groupingBy { it.name }.eachCount().filterValues { it > 1 }.keys
-    private val finalInitializer = body.declarations.lastOrNull { it is KtClassInitializer }
-    private val hasOneConstructor = body.declarations.count { it is KtSecondaryConstructor } == 1
-
-    fun shown(declaration: KtDeclaration): String = when {
-        // The parameter types only where the class has overloads, because the name alone is easier to read.
-        declaration is KtNamedFunction ->
-            if (declaration.name in overloadedNames) "`${declaration.label}`" else "`${declaration.callableName}()`"
-
-        declaration is KtClassInitializer -> if (declaration == finalInitializer) "the final `init` block" else "the `init` block"
-
-        declaration is KtSecondaryConstructor -> if (hasOneConstructor) "the secondary constructor" else "`${declaration.label}`"
-
-        declaration is KtObjectDeclaration && declaration.isCompanion() -> "the companion object"
-
-        else -> "`${declaration.name}`"
-    }
-
-    fun shown(region: Region): String = groups.regions.shown(region, startOf(region)?.let { shown(it) })
-
-    fun shown(declarations: List<KtDeclaration>): String = listed(declarations.map { shown(it) })
-
-    fun listed(names: List<String>): String =
-        if (names.size < 2) names.joinToString() else names.dropLast(1).joinToString() + " and " + names.last()
-
-    /** Names the [others] that go to the same place and belong above this one there. */
-    fun after(others: List<String>): String = between("after", others)
-
-    /** Names the [others] that go to the same place and belong below this one there. */
-    fun before(others: List<String>): String = between("before", others)
-
-    private fun between(word: String, others: List<String>): String =
-        if (others.isEmpty()) "" else ", $word ${listed(others)}, which also ${if (others.size == 1) "goes" else "go"} there"
-
-    private fun startOf(region: Region) = groups.functions.find { it in region } ?: body.declarations.find { it in region }
-}
-
-/** Where something goes. [leaving] has to make room for it, and leaves the region next to it. */
-internal class Place(
-    private val text: String,
-    val leaving: List<KtDeclaration> = emptyList(),
-) {
-    override fun toString() = text
-}
-
 /**
  * Finds the place of each region and function that moves in a class, so that [ClassMemberOrder] has no finding about it.
  *
@@ -421,6 +371,56 @@ internal class InterfaceRegionPlaces(
         /** Overloads that go to the same place stand together there. */
         val MOVER_ORDER = compareBy<Mover>({ it.closeness }, { it.rank }, { it.cluster })
     }
+}
+
+/** How the messages call the members and regions of one class. */
+internal class InterfaceRegionNames(
+    private val body: KtClassBody,
+    private val groups: InterfaceGroups,
+) {
+    private val overloadedNames = groups.functions.groupingBy { it.name }.eachCount().filterValues { it > 1 }.keys
+    private val finalInitializer = body.declarations.lastOrNull { it is KtClassInitializer }
+    private val hasOneConstructor = body.declarations.count { it is KtSecondaryConstructor } == 1
+
+    fun shown(declaration: KtDeclaration): String = when {
+        // The parameter types only where the class has overloads, because the name alone is easier to read.
+        declaration is KtNamedFunction ->
+            if (declaration.name in overloadedNames) "`${declaration.label}`" else "`${declaration.callableName}()`"
+
+        declaration is KtClassInitializer -> if (declaration == finalInitializer) "the final `init` block" else "the `init` block"
+
+        declaration is KtSecondaryConstructor -> if (hasOneConstructor) "the secondary constructor" else "`${declaration.label}`"
+
+        declaration is KtObjectDeclaration && declaration.isCompanion() -> "the companion object"
+
+        else -> "`${declaration.name}`"
+    }
+
+    fun shown(region: Region): String = groups.regions.shown(region, startOf(region)?.let { shown(it) })
+
+    fun shown(declarations: List<KtDeclaration>): String = listed(declarations.map { shown(it) })
+
+    fun listed(names: List<String>): String =
+        if (names.size < 2) names.joinToString() else names.dropLast(1).joinToString() + " and " + names.last()
+
+    /** Names the [others] that go to the same place and belong above this one there. */
+    fun after(others: List<String>): String = between("after", others)
+
+    /** Names the [others] that go to the same place and belong below this one there. */
+    fun before(others: List<String>): String = between("before", others)
+
+    private fun between(word: String, others: List<String>): String =
+        if (others.isEmpty()) "" else ", $word ${listed(others)}, which also ${if (others.size == 1) "goes" else "go"} there"
+
+    private fun startOf(region: Region) = groups.functions.find { it in region } ?: body.declarations.find { it in region }
+}
+
+/** Where something goes. [leaving] has to make room for it, and leaves the region next to it. */
+internal class Place(
+    private val text: String,
+    val leaving: List<KtDeclaration> = emptyList(),
+) {
+    override fun toString() = text
 }
 
 /**

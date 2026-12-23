@@ -9,22 +9,6 @@ import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.jetbrains.kotlin.psi.psiUtil.containingClassOrObject
 
 /**
- * What moves as one in the region of an interface: an override with its private helpers, or a whole feature group, the [region].
- * It stands at the place of [key], its first override. Null for a group of private helpers.
- */
-internal class Block(
-    val key: KtNamedFunction?,
-    val functions: List<KtNamedFunction>,
-    val region: Region? = null,
-)
-
-/** The final [sequence] of the blocks in one region. Those in [fixed] stay, and the others go to their place between them. */
-internal class BlockSequence(
-    val sequence: List<Block>,
-    val fixed: Set<Block>,
-)
-
-/**
  * The order in which interfaces declare their functions.
  *
  * It compares two overrides only when the same interface declares both, and detekt can read its source.
@@ -121,3 +105,19 @@ internal class InterfaceOrder(
         val offsets: Map<KtClassOrObject, Int>,
     )
 }
+
+/**
+ * What moves as one in the region of an interface: an override with its private helpers, or a whole feature group, the [region].
+ * It stands at the place of [key], its first override. Null for a group of private helpers.
+ */
+internal class Block(
+    val key: KtNamedFunction?,
+    val functions: List<KtNamedFunction>,
+    val region: Region? = null,
+)
+
+/** The final [sequence] of the blocks in one region. Those in [fixed] stay, and the others go to their place between them. */
+internal class BlockSequence(
+    val sequence: List<Block>,
+    val fixed: Set<Block>,
+)

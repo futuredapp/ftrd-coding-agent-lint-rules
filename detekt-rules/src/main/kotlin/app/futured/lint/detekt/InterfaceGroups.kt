@@ -13,18 +13,6 @@ import org.jetbrains.kotlin.psi.KtClassBody
 import org.jetbrains.kotlin.psi.KtDeclaration
 import org.jetbrains.kotlin.psi.KtNamedFunction
 
-/** The region that holds the implementation of [contract]. Every other function of that interface belongs in it. */
-internal class Home(
-    val contract: DirectInterface,
-    val region: Region,
-    /** False when the region has another name, so that it first needs the right one. */
-    val isNamed: Boolean,
-    /** Whether it stands in another region and not directly in the class body. */
-    val isNested: Boolean,
-    /** False when it holds only private helpers yet. */
-    val holdsOverrides: Boolean,
-)
-
 /** Decides for one class which region belongs to which of its interfaces, and what each region holds. */
 internal class InterfaceGroups(
     private val body: KtClassBody,
@@ -165,6 +153,18 @@ internal class InterfaceGroups(
         val isRepeated: Boolean,
     )
 }
+
+/** The region that holds the implementation of [contract]. Every other function of that interface belongs in it. */
+internal class Home(
+    val contract: DirectInterface,
+    val region: Region,
+    /** False when the region has another name, so that it first needs the right one. */
+    val isNamed: Boolean,
+    /** Whether it stands in another region and not directly in the class body. */
+    val isNested: Boolean,
+    /** False when it holds only private helpers yet. */
+    val holdsOverrides: Boolean,
+)
 
 internal fun KtNamedFunction.isPrivate(): Boolean = hasModifier(KtTokens.PRIVATE_KEYWORD)
 

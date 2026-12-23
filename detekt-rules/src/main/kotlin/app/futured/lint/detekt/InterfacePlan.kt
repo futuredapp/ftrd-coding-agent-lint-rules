@@ -6,12 +6,6 @@ import org.jetbrains.kotlin.psi.KtClassBody
 import org.jetbrains.kotlin.psi.KtDeclaration
 import org.jetbrains.kotlin.psi.KtNamedFunction
 
-/** That [declaration] leaves every region for which [leaves] is true. */
-internal class Departure(
-    val declaration: KtDeclaration,
-    val leaves: (Region) -> Boolean = { true },
-)
-
 /**
  * What moves in one class to solve all its problems, before any text says so.
  * Each fix describes a part of this one plan, so the fixes of a report fit together, whatever the order somebody applies them in.
@@ -179,3 +173,9 @@ internal class InterfacePlan(
     /** Every region after the ones inside it. */
     private fun allRegions(regions: List<Region>): List<Region> = regions.flatMap { allRegions(it.nested) + it }
 }
+
+/** That [declaration] leaves every region for which [leaves] is true. */
+internal class Departure(
+    val declaration: KtDeclaration,
+    val leaves: (Region) -> Boolean = { true },
+)

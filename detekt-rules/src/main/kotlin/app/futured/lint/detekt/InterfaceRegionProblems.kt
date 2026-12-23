@@ -11,14 +11,6 @@ import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.jetbrains.kotlin.psi.KtObjectDeclaration
 import org.jetbrains.kotlin.psi.psiUtil.containingClassOrObject
 
-/** A finding before it has its signature. [element] is where a `@Suppress` works, [location] what the report points to. */
-internal class InterfaceRegionProblem(
-    val identity: String,
-    val location: PsiElement,
-    val element: KtElement,
-    val message: String,
-)
-
 /** Writes the findings of one class. */
 internal class InterfaceRegionProblems(
     private val klass: KtClassOrObject,
@@ -190,3 +182,11 @@ internal class InterfaceRegionProblems(
         val fix: Fix,
     )
 }
+
+/** A finding before it has its signature. [element] is where a `@Suppress` works, [location] what the report points to. */
+internal class InterfaceRegionProblem(
+    val identity: String,
+    val location: PsiElement,
+    val element: KtElement,
+    val message: String,
+)

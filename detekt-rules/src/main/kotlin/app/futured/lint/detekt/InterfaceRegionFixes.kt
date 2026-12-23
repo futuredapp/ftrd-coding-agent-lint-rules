@@ -10,12 +10,6 @@ import org.jetbrains.kotlin.psi.KtProperty
 import org.jetbrains.kotlin.psi.KtSecondaryConstructor
 import org.jetbrains.kotlin.psi.psiUtil.startOffsetSkippingComments
 
-/** What to do about one problem. The regions that [departures] empty come later, because other fixes can help to empty them. */
-internal class Fix(
-    val text: String,
-    val departures: List<Departure> = emptyList(),
-)
-
 /** Writes the parts of an [InterfacePlan] as fixes: what moves and where it goes. */
 internal class InterfaceRegionFixes(
     private val body: KtClassBody,
@@ -200,3 +194,9 @@ internal class InterfaceRegionFixes(
 
     private fun departuresOf(declarations: List<KtDeclaration>) = declarations.map { Departure(it) }
 }
+
+/** What to do about one problem. The regions that [departures] empty come later, because other fixes can help to empty them. */
+internal class Fix(
+    val text: String,
+    val departures: List<Departure> = emptyList(),
+)
