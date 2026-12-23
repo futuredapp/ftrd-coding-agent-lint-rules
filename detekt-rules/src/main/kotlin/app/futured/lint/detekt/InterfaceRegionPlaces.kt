@@ -44,20 +44,7 @@ internal class InterfaceRegionNames(
         else -> "`${declaration.name}`"
     }
 
-    fun shown(region: Region): String {
-        val start = startOf(region)
-        val around = start?.let { groups.regions.pathTo(it) }.orEmpty().takeWhile { it != region }
-            .count { it.name == region.name && startOf(it) == start }
-        val depth = if (around == 0) {
-            ""
-        } else if (around == 1) {
-            "inner "
-        } else {
-            "innermost "
-        }
-        return "the ${depth}region `${region.name}`" +
-            if (start != null && groups.regions.hasTwin(region)) " that starts with ${shown(start)}" else ""
-    }
+    fun shown(region: Region): String = groups.regions.shown(region, startOf(region)?.let { shown(it) })
 
     fun shown(declarations: List<KtDeclaration>): String = listed(declarations.map { shown(it) })
 

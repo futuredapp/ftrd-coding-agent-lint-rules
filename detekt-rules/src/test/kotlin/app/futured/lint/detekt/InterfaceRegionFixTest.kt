@@ -398,35 +398,29 @@ internal class FixedImplementation(
         }
     }
 
-    /** Of a region and the one around it that start at the same function, the outer one, unless the name says otherwise. */
-    private fun regionNamed(name: String): Markers =
-        regionsNamed(name.replace(Regex("^the (inner|innermost) "), "the ")).reversed().let { twins ->
-            twins[
-                if (name.startsWith("the inner ")) {
-                    1
-                } else if (name.startsWith("the innermost ")) {
-                    2
-                } else {
-                    0
-                },
-            ]
-        }
-
-    private fun regionsNamed(name: String): List<Markers> {
-        val (label, first) = checkNotNull(REGION.matchEntire(name)) { name }.destructured
+    /** The innermost region that fits the words, because a reader finds that one first. */
+    private fun regionNamed(name: String): Markers {
+        val (level, label, first) = checkNotNull(REGION.matchEntire(name)) { name }.destructured
         val twins = regions().filter { it.start.text == "// region $label" }
-        if (first.isEmpty()) return twins.also { check(it.size <= 1) { name } }
+        fun isInside(region: Markers, other: Markers) = region != other && region.start in linesOf(other)
+        val fitting = twins.filter { twin ->
+            val around = twins.count { isInside(twin, it) }
+            when (level) {
+                "" -> true
+                "outer " -> around == 0 && twins.any { isInside(it, twin) }
+                "inner " -> around > 0 && twins.none { isInside(it, twin) }
+                else -> around + 1 == level.takeWhile { it.isDigit() }.toInt()
+            }
+        }
+        // Without the first function, the words have to fit one region only.
+        if (first.isEmpty()) return fitting.single()
         val start = memberNamed(first)
-        return twins.filter { region ->
-            linesOf(region).let { inside ->
-                inside.find { "fun " in it.text }
-                    ?: inside.find { !it.text.startsWith("//") }
-            } ==
-                start
+        return fitting.first { region ->
+            linesOf(region).let { inside -> inside.find { "fun " in it.text } ?: inside.find { !it.text.startsWith("//") } } == start
         }
     }
 
-    private fun isRegion(name: String) = Regex("the (inner |innermost )?region .*").matches(name)
+    private fun isRegion(name: String) = REGION.matches(name)
 
     private fun namesIn(names: String): List<String> = NAME.findAll(names).map { it.value }.toList()
 
@@ -440,9 +434,10 @@ internal class FixedImplementation(
     }
 
     private companion object {
-        const val REGION_NAME = "the (?:new |inner |innermost )?region `[^`]+`(?: that starts with `[^`]+`)?"
+        const val LEVEL = "outer |inner |\\d+(?:nd|rd|th) outermost "
+        const val REGION_NAME = "the (?:new |$LEVEL)?region `[^`]+`(?: that starts with `[^`]+`)?"
         const val MEMBERS = "(?:`[^`]+`(?:, | and )?)+"
-        val REGION = Regex("the region `([^`]+)`(?: that starts with (`[^`]+`))?")
+        val REGION = Regex("the ($LEVEL|)region `([^`]+)`(?: that starts with (`[^`]+`))?")
         val NAME = Regex("$REGION_NAME|`[^`]+`")
         val DELETE = Regex(
             ", and delete ((?:$REGION_NAME(?:, | and )?)+?)(?:, which (?:is|are) then empty| once (?:it is|they are) empty)",

@@ -17,7 +17,7 @@ class LayoutRulesFixTest {
 
     @Test
     fun `the fixes of InterfaceImplementationRegion and then those of ClassMemberOrder leave no finding and lose nothing`() {
-        val classes = randomClasses(SEED, CLASSES).filterNot { hasTwinRegionsWithType(it) }
+        val classes = randomClasses(SEED, CLASSES)
         val reports = LayoutReports("Base(), One, Two, Three", INTERFACES.trimIndent())
         assertThat(reports.findings(classes.map { FixedSource(it) }).values.count { all -> all.distinctBy { it.rule }.size == 2 })
             .describedAs("classes with findings of both rules").isGreaterThan(CLASSES / 2)
@@ -101,26 +101,6 @@ class LayoutRulesFixTest {
 
         fun randomClasses(seed: Int, count: Int): List<List<String>> =
             Random(seed).let { random -> List(count) { RandomImplementation(random, isDense = it % 2 > 0).lines() } }
-
-        /**
-         * Whether a region stands in another one with the same name, both start at the same function, and the outer one holds a type.
-         * [ClassMemberOrder] then moves the type below "the region `Two` that starts with `help()`". That is the name of both, and
-         * below the inner one the type is still out of place, so the same finding comes back for ever.
-         * Remove this exception once its text says "the outer region".
-         */
-        fun hasTwinRegionsWithType(body: List<String>): Boolean {
-            val open = mutableListOf<Int>()
-            val regions = body.indices.mapNotNull { index ->
-                if (body[index].startsWith("// region")) open += index
-                if (body[index] == "// endregion") open.removeAt(open.lastIndex)..index else null
-            }
-            fun startOf(region: IntRange) = region.find { "fun " in body[it] }
-            return regions.any { outer ->
-                outer.any { body[it].startsWith("class ") } && regions.any { inner ->
-                    inner.first in outer && inner != outer && body[inner.first] == body[outer.first] && startOf(inner) == startOf(outer)
-                }
-            }
-        }
     }
 }
 

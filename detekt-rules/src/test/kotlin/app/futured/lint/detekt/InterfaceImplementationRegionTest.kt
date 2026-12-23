@@ -1080,6 +1080,23 @@ class InterfaceImplementationRegionTest {
         }
 
         @Test
+        fun `says which of two nested regions with one name and one first function it means`() {
+            assertFixes(
+                "abstract class A : Screen.Actions",
+                """
+                    // region Screen.Actions
+                    // region Screen.Actions
+                    private fun log() = Unit
+                    // endregion
+                    override fun onOpen() = Unit
+                    // endregion
+                    override fun onSearch(query: String) = Unit
+                """,
+                "move `onSearch()` to the end of the outer region `Screen.Actions`",
+            )
+        }
+
+        @Test
         fun `reports the order apart from the markers of an inner region`() {
             val code = """
                 $contracts
