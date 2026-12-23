@@ -13,7 +13,10 @@ internal class Markers(
 
 /** A class body that somebody changes line by line as the fixes say. The readers of both layout rules can share one. */
 internal class FixedSource(
-    code: List<String>,
+    private val code: List<String>,
+    val kind: String = "class",
+    /** With the colon before them. Empty when there are none. */
+    val supertypes: String = "",
 ) {
     val lines = code.map { Line(it) }.toMutableList()
 
@@ -29,6 +32,9 @@ internal class FixedSource(
 
     /** A new name for a region that gets one after what its functions do. No two are equal, as a reader would choose them. */
     fun nextFeatureName() = "Feature${++featureNames}"
+
+    /** The class as it was before any fix. */
+    fun copy() = FixedSource(code, kind, supertypes)
 
     /** Before the fixes of the next report. */
     fun startReport() {

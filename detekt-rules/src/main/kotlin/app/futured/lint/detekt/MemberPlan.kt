@@ -18,8 +18,9 @@ import org.jetbrains.kotlin.psi.psiUtil.startOffsetSkippingComments
  * It measures against the members that stay. What goes to the same place gets one order, and each fix names the others that
  * belong between it and the member that stays. So all fixes of a report lead to one result, in whatever order somebody applies them.
  *
- * The functions in no section, [unplaced], are overrides of interfaces outside their region. This rule does not report them,
+ * The functions in no section, [unplaced], are mostly overrides of interfaces outside their region. This rule does not report them,
  * but the regions they will get stand between the public functions and the internal ones, so nothing is sent to their wrong side.
+ * Of some nobody knows the owner. Only [interfaceOverrides] are sure to be declared by an interface, so a fix speaks of those only.
  */
 internal class MemberPlan(
     private val moves: ClassMoves,
@@ -28,6 +29,8 @@ internal class MemberPlan(
     private val separated: List<SeparatedOverload>,
     private val content: List<RegionContentProblem>,
     private val unplaced: List<KtNamedFunction>,
+    private val interfaceOverrides: List<KtNamedFunction>,
+    overloads: Overloads,
     private val entryPoint: KtNamedFunction?,
 ) {
     private val arrangement = moves.arrangement
@@ -64,8 +67,8 @@ internal class MemberPlan(
         staying = inPlace.filter { member ->
             if (member.region == null) member.main !in leavingFunctions else member.stayingFunctions.any { it !in leavingFunctions }
         }
-        anchors = Anchors(moves, regions, raised, staying, inPlace - staying.toSet(), movingRegions, outsiders, unplaced)
-        travellerOrder = TravellerOrder(arrangement, staying)
+        anchors = Anchors(moves, regions, raised, staying, inPlace - staying.toSet(), movingRegions, outsiders, unplaced, overloads)
+        travellerOrder = TravellerOrder(arrangement, staying, overloads)
 
         val members = moving.map { member ->
             val isDown = moves.all.first { it.member == member }.isDown
@@ -255,7 +258,7 @@ internal class MemberPlan(
         val isUp = to < traveller.offset
         val isWrong = if (isUp) traveller.section > Section.INTERFACES else traveller.section < Section.INTERFACES
         return isWrong && traveller.section != Section.ENTRY_POINT &&
-            unplaced.any { it.startOffsetSkippingComments in minOf(to, traveller.offset)..maxOf(to, traveller.offset) }
+            interfaceOverrides.any { it.startOffsetSkippingComments in minOf(to, traveller.offset)..maxOf(to, traveller.offset) }
     }
 }
 
@@ -273,13 +276,6 @@ internal class Traveller(
 ) {
     val first = declarations.first()
     lateinit var anchor: Anchor
-
-    val functionNames: Set<String?> = declarations.filterIsInstance<KtNamedFunction>().map { it.name }.toSet()
-
-    fun isOverloadOf(other: Traveller): Boolean =
-        other == this || (listOf(region, other.region).all { it == null } && section == other.section && sharesNameWith(other))
-
-    private fun sharesNameWith(other: Traveller) = first is KtNamedFunction && first.name in other.functionNames
 }
 
 /** The place of one thing next to its [anchor], with the [others] that belong between the two. */

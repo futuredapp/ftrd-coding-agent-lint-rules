@@ -65,7 +65,7 @@ internal class ClassMoves(
         val inner = regionsToPass(move)
         val holdsMore = inner.first()?.let { region ->
             arrangement.members.any {
-                it.section != Section.INITIALIZATION &&
+                it.section > Section.INITIALIZATION &&
                     (it.declarations + it.first).any { member -> member in region }
             }
         }

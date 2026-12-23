@@ -57,9 +57,9 @@ internal class PlaceTexts(
     private fun listed(others: List<Traveller>, place: MemberPlace, isFirst: Boolean): String {
         val parts = others.groupBy { it.section }.flatMap { (section, group) ->
             val (loose, whole) = group.partition { it.region == null && section in COUNTED && section != place.section }
-            val functions = loose.sumOf { it.declarations.size }
-            val shown = if (others.size > MAX_NAMES && loose.size > 1) {
-                listOf("the $functions ${section.functions} functions")
+            // With a private overload that moves along, the number would not tell which functions it counts.
+            val shown = if (others.size > MAX_NAMES && loose.size > 1 && loose.all { it.declarations.size == 1 }) {
+                listOf("the ${loose.size} ${section.functions} functions")
             } else {
                 loose.map { shownEdge(it, isFirst) }
             }
