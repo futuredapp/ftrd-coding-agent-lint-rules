@@ -85,8 +85,11 @@ internal class FileTarget(
     /** Whether [member] still has to move, and not only because another one stood in the wrong place next to it. */
     fun moves(member: FileMember): Boolean {
         val region = member.region?.takeIf { it in tree }
-        return region?.let { tree.nodeOf(it) in placements } ?: member.declarations.any { tree.nodeOf(it) in placements }
+        return region?.let { tree.nodeOf(it) in placements } ?: moves(member.declarations)
     }
+
+    /** Whether one of [declarations] still has to move. When none has, the move of another one solves their problem too. */
+    fun moves(declarations: List<KtDeclaration>): Boolean = declarations.any { tree.nodeOf(it) in placements }
 
     /** How [node] got its place, or null when it stays. */
     fun placementOf(node: FileNode): Placement? = placements[node]

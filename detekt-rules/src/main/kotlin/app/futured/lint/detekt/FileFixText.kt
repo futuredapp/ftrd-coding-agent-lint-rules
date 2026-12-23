@@ -22,7 +22,7 @@ internal class FileFixText(
     /** How to bring [moving] to their places. The [region] moves as one, unless other fixes empty it. [leaving] is one they come from. */
     fun fixOf(moving: List<KtDeclaration>, region: Region? = null, leaving: Region? = null): String {
         val own = if (region != null && region in target.tree) listOf(target.tree.nodeOf(region)) else moving.map { target.tree.nodeOf(it) }
-        val steps = stepsOf(own.toSet())
+        val steps = stepsOf(own.filter { target.placementOf(it) != null }.toSet())
         val from = leaving?.takeIf { steps.size == 1 && steps.single().isOwn }?.let { " out of ${names.shown(it)}," }.orEmpty()
         return "move " + steps.joinToString(", and ") { shown(it, from) } + deletion(steps.flatMap { it.nodes })
     }

@@ -7,8 +7,10 @@ import app.futured.lint.detekt.layout.analyzed
 import com.intellij.psi.PsiElement
 import org.jetbrains.kotlin.idea.references.KtReference
 import org.jetbrains.kotlin.lexer.KtTokens
+import org.jetbrains.kotlin.name.FqName
 import org.jetbrains.kotlin.psi.KtDeclaration
 import org.jetbrains.kotlin.psi.KtFile
+import org.jetbrains.kotlin.psi.KtImportDirective
 import org.jetbrains.kotlin.psi.KtNamedDeclaration
 import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.jetbrains.kotlin.psi.KtSimpleNameExpression
@@ -29,7 +31,7 @@ internal class PreviewHelperSearch(
     private val isWhole: Boolean = true,
 ) {
     private val roles = mutableMapOf<KtDeclaration, DeclarationRole>()
-    private val mainFunctions = mutableMapOf<KtFile, Set<KtDeclaration>>()
+    private val mainDeclarations = mutableMapOf<KtFile, Set<KtDeclaration>>()
     private val targets = mutableMapOf<KtSimpleNameExpression, List<PsiElement?>>()
 
     /** By name only. */
@@ -99,11 +101,10 @@ internal class PreviewHelperSearch(
         return files.flatMap { file ->
             val private = file.declarations.filterIsInstance<KtNamedDeclaration>().filter { canHelp(it) && !it.isInternal() }
                 .groupBy { it.name }
-            val aliases = file.importDirectives.filter { it.aliasName != null }
-                .groupBy({ it.aliasName }, { it.importedFqName?.shortName()?.asString() })
+            fun named(name: String): List<KtNamedDeclaration> = internal[name].orEmpty() + private[name].orEmpty()
+            val imported = file.importDirectives.flatMap { import -> namesFrom(import, ::named) }.groupBy({ it.first }, { it.second })
 
-            fun candidates(name: String): List<KtNamedDeclaration> =
-                (aliases[name].orEmpty() + name).flatMap { internal[it].orEmpty() + private[it].orEmpty() }
+            fun candidates(name: String): List<KtNamedDeclaration> = (imported[name].orEmpty() + named(name)).distinct()
             file.declarations.flatMap { user ->
                 user.collectDescendantsOfType<KtSimpleNameExpression>().flatMap { reference ->
                     candidates(reference.getReferencedName()).filter { it != user }.map { Mention(it, user, reference) }
@@ -112,16 +113,32 @@ internal class PreviewHelperSearch(
         }
     }
 
+    /** The names that [import] gives to a candidate or to a member of one, such as `x` from `import shop.Samples.x`. */
+    private fun namesFrom(
+        import: KtImportDirective,
+        named: (String) -> List<KtNamedDeclaration>,
+    ): List<Pair<String, KtNamedDeclaration>> {
+        val path = import.importedFqName ?: return emptyList()
+        val candidates = path.pathSegments().flatMap { named(it.asString()) }.filter { it.fqName?.let(path::isEqualOrBelow) == true }
+        return candidates.flatMap { candidate ->
+            val names = if (import.isAllUnder) {
+                candidate.collectDescendantsOfType<KtNamedDeclaration>().mapNotNull { it.name }
+            } else {
+                listOfNotNull(import.importedName?.asString())
+            }
+            names.map { it to candidate }
+        }
+    }
+
     private fun isNoOwnThing(declaration: KtDeclaration): Boolean =
         roleOf(declaration) !in setOf(DeclarationRole.PREVIEW, DeclarationRole.UNKNOWN) && !isMain(declaration)
 
-    /** With the name of the file, or the only composable that others can see. What else is the main one depends on the helpers. */
+    /** The one with the name of the file, or the only function that others can see. What else is the main one depends on the helpers. */
     private fun isMain(declaration: KtDeclaration): Boolean {
         val file = declaration.containingKtFile
         val baseName = file.baseName
-        if ((declaration as? KtNamedDeclaration)?.name?.replaceFirstChar(Char::uppercaseChar) == baseName) return true
-        if (declaration !is KtNamedFunction) return false
-        return declaration in mainFunctions.getOrPut(file) {
+        if (declaration !is KtNamedFunction && (declaration as? KtNamedDeclaration)?.name != baseName) return false
+        return declaration in mainDeclarations.getOrPut(file) {
             FileOwnerFinder(file, baseName, file.declarations.associateWith { roleOf(it) }, useCases).find().main
         }
     }
@@ -168,3 +185,5 @@ internal fun KtDeclaration.isInternal(): Boolean = hasModifier(KtTokens.INTERNAL
 
 /** The name without `.kt` and without a platform suffix such as `.ios`. */
 internal val KtFile.baseName: String get() = name.substringBefore('.')
+
+private fun FqName.isEqualOrBelow(parent: FqName): Boolean = this == parent || asString().startsWith("$parent.")

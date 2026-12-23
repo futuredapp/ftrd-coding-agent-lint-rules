@@ -210,9 +210,9 @@ private class FileLayout(
         regions.problems.map { FileProblem("region marker ${it.identity}", it.marker, file, it.messageIn(name)) } +
             listOfNotNull(owner.misnamed?.let { misnamed(it) }) +
             moves.map { position(it) } +
-            order.regionProblems.map { regionContent(it) } +
-            intruders.map { intruder(it) } +
-            target.separatedOverloads.map { overload(it) }
+            order.regionProblems.filter { target.moves(it.functions) }.map { regionContent(it) } +
+            intruders.filter { target.moves(it) }.map { intruder(it) } +
+            target.separatedOverloads.filter { target.moves(it.moving) }.map { overload(it) }
 
     /**
      * Without a main declaration the types may stand on either side of the visible composables, but above the other functions.
@@ -249,8 +249,15 @@ private class FileLayout(
     private fun groupIn(region: Region, inside: List<KtDeclaration>, sections: Map<KtDeclaration, FileSection?>): FileMember? {
         val section = inside.filter { it !in helpers }.map { sections[it] }.distinct().singleOrNull() ?: return null
         val fits = section == FileSection.PREVIEWS || inside.filter { it in helpers }.all { sectionOfHelper(it) == section }
-        return if (fits) FileMember(section, inside, region) else null
+        return if (fits) FileMember(section, inside.filterNot { it.runsAndPassesAnother(region) }, region) else null
     }
+
+    /** Whether a move of [region] would change the order in which properties run. A constant does not run. */
+    private fun KtDeclaration.runsAndPassesAnother(region: Region): Boolean =
+        runs() && declarations.any { it !in region && it.runs() && declarations.indexOf(it) > declarations.indexOf(this) }
+
+    private fun KtDeclaration.runs(): Boolean =
+        this is KtProperty && (hasInitializer() || hasDelegate()) && !hasModifier(KtTokens.CONST_KEYWORD)
 
     /** Whether most of [region] is previews, and one of them stands above production code. The region of the main declaration is none. */
     private fun isForPreviews(region: Region): Boolean {

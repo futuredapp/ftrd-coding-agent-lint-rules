@@ -458,6 +458,34 @@ class FileDeclarationOrderTest {
     inner class RegionsInFiles {
 
         @Test
+        fun `one move can bring two families of overloads together`() {
+            val code = """
+                fun find() = 0
+                fun load() = 1
+                fun find(i: Int) = i
+                fun load(s: String) = s
+            """
+
+            assertMoves(code, "Text.kt", "`find(Int)` directly below `find()`")
+        }
+
+        @Test
+        fun `a region leaves a property behind that may not pass another one`() {
+            val code = """
+                // region Previews
+                private val first = 1
+                @Preview fun demo() = first
+                // endregion
+                private val second = 2
+                fun show() = second
+            """
+
+            assertMoves(code, "Text.kt", "the region `Previews` without `first` below `show()`", header = imports)
+            val free = code.replace("private val second = 2", "private val second get() = 2")
+            assertMoves(free, "Text.kt", "the region `Previews` below `show()`", header = imports)
+        }
+
+        @Test
         fun `says which of two nested regions with one name it means`() {
             val whole = """
                 // region Work

@@ -154,6 +154,52 @@ class PreviewHelpersTest {
     }
 
     @Test
+    fun `an import of a member uses its object or class`() {
+        fun card(samples: String) = """
+            package shop
+            import androidx.compose.ui.tooling.preview.Preview
+            fun card() = help()
+            private fun help() = 1
+            $samples
+            @Preview fun CardPreview() { Samples::class }
+        """
+        fun other(member: String, body: String) = """
+            package other
+            import androidx.compose.ui.tooling.preview.Preview
+            import shop.Samples.$member
+            $body
+        """
+        val sample = card("internal object Samples { val x = 1 }")
+        val companion = card("internal class Samples { companion object { val x = 1 } }")
+        val enum = card("internal enum class Samples { ONE }")
+
+        val uses = listOf(
+            Triple(sample, "x", "x"),
+            Triple(sample, "x as y", "y"),
+            Triple(companion, "Companion.x", "x"),
+            Triple(enum, "*", "ONE"),
+        )
+        uses.forEach { (code, member, name) ->
+            assertThat(messagesOf("Card.kt", code, other(member, "fun prod() { $name }"))).describedAs(member).hasSize(1)
+                .noneMatch { "preview helper" in it.substringBefore(':') }
+            val unused = code.replace("Samples::class", "card()")
+            assertThat(messagesOf("Card.kt", unused, other(member, "@Preview fun APreview() { $name }"))).describedAs(member)
+                .isEqualTo(messagesOf("Card.kt", code))
+        }
+    }
+
+    @Test
+    fun `a private function with the name of the file can be a helper`() {
+        val code = """
+            @Composable fun Card() = Unit
+            @Preview fun Demo() { card() }
+            private fun card() = 1
+        """
+
+        assertThat(messages("Card.kt", code)).isEmpty()
+    }
+
+    @Test
     fun `the main declaration of another file is a production user, even when only its previews show it`() {
         val code = """
             fun load() = help()
