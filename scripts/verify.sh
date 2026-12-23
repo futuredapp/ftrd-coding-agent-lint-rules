@@ -112,13 +112,6 @@ annotation class Composable
 
 annotation class ScreenPreviews
 
-@Composable
-private fun unusedComposable() = Unit
-
-@ScreenPreviews
-@Composable
-private fun screenPreview() = Unit
-
 class TypeResolutionProbe {
     private val unused = 1
 
@@ -126,10 +119,18 @@ class TypeResolutionProbe {
 
     fun many(a: Int, b: Int, c: Int, d: Int, e: Int, f: Int, g: Int) = a + b + c + d + e + f + g
 }
+
+@Composable
+private fun unusedComposable() = Unit
+
+@ScreenPreviews
+@Composable
+private fun screenPreview() = Unit
 KOTLIN
 for rule in UnusedImport UnusedPrivateProperty UnusedPrivateFunction LongParameterList; do
   expect_failure "detekt" "$rule" 1 sample_gradle :app:detekt
 done
+# The class stands above the functions, or FileDeclarationOrder would name unusedComposable in the log too.
 # The log is the last run's. The Composable and the preview are top level, as in a Compose file.
 # The IDE calls a private preview, so only the unused Composable is reported.
 if ! grep -q "unusedComposable" "$LOG"; then
