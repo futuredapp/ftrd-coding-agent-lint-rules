@@ -69,6 +69,23 @@ private fun compact(code: String) = code.replace("-", "")
 - An override of a superclass function counts by its visibility. An override of an interface function outside a region of that interface is not checked.
 - Code that only iOS compiles has no type resolution. There the rule skips overrides whose origin it can't see, and checks the rest.
 - Test source sets such as `src/commonTest`, generated code, scripts and the `_template` scaffolds are not checked.
+  Only the name of the source set folder marks test code.
+  So the rule checks a module that holds only test helpers, such as fakes in the `commonMain` of a `testing` module.
+  To skip that module, add its folder to the `excludes` of the rule in `config/lint-overrides.yml`.
+  Your list replaces the team's list, so copy the team's items too, see [detekt overrides](../README.md#detekt):
+
+  ```yaml
+  futured:
+    ClassMemberOrder:
+      excludes:
+        # The team's items, from detekt-rules/src/main/resources/config/config.yml.
+        - '**/src/{test,tests,*Test,*Tests}/**'
+        - '**/src/{test,*Test}[A-Z]*/**'
+        - '**/build/generated/**'
+        - '**/_template/**'
+        # reason: the module holds only fakes for tests.
+        - '**/testing/src/commonMain/**'
+  ```
 
 ### Konsist
 
