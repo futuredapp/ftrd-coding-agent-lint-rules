@@ -1,8 +1,11 @@
 package app.futured.lint.detekt
 
+import com.intellij.openapi.project.Project
 import org.jetbrains.kotlin.analysis.api.KaExperimentalApi
 import org.jetbrains.kotlin.analysis.api.KaSession
 import org.jetbrains.kotlin.analysis.api.projectStructure.KaSourceModule
+import org.jetbrains.kotlin.analysis.api.resolution.KaFunctionCall
+import org.jetbrains.kotlin.analysis.api.resolution.calls
 import org.jetbrains.kotlin.analysis.api.symbols.KaClassKind
 import org.jetbrains.kotlin.analysis.api.symbols.KaClassSymbol
 import org.jetbrains.kotlin.analysis.api.symbols.KaNamedClassSymbol
@@ -13,6 +16,7 @@ import org.jetbrains.kotlin.analysis.api.types.KaFunctionType
 import org.jetbrains.kotlin.analysis.api.types.KaType
 import org.jetbrains.kotlin.name.ClassId
 import org.jetbrains.kotlin.psi.KtAnnotationEntry
+import org.jetbrains.kotlin.psi.KtCallExpression
 import org.jetbrains.kotlin.psi.KtClass
 import org.jetbrains.kotlin.psi.KtClassOrObject
 import org.jetbrains.kotlin.psi.KtDelegatedSuperTypeEntry
@@ -53,8 +57,7 @@ internal class ScreenContracts(
 
     /** The contracts [klass] implements, directly or through another type. */
     fun KaSession.linksOf(klass: KtClassOrObject): ContractLinks {
-        val types = klass.superTypeListEntries.mapNotNull { it.typeReference?.type }
-        val classes = types.flatMap { it.withSupertypes(this) }
+        val classes = supertypesOf(klass)
         return ContractLinks(mostSpecificContracts(classes), classes.none { it is KaErrorType })
     }
 
@@ -75,13 +78,33 @@ internal class ScreenContracts(
         )
     }
 
-    /** Every file of the compilation, or none when the code is not in a source module. */
+    /** The compilation of the analysed code, searched once for all its files, or null when the code is not in a source module. */
     @OptIn(KaExperimentalApi::class)
-    fun KaSession.sourceFiles(): List<KtFile> = (useSiteModule as? KaSourceModule)?.psiRoots.orEmpty().filterIsInstance<KtFile>()
+    fun KaSession.compilation(project: Project): ScreenCompilation? {
+        val module = useSiteModule as? KaSourceModule ?: return null
+        return ScreenCompilation.of(project, module, contractSuffixes) {
+            val files = module.psiRoots.filterIsInstance<KtFile>()
+            ScreenCompilation(files, implementationsIn(files), composablesIn(files))
+        }
+    }
+
+    private fun KaSession.implementationsIn(files: List<KtFile>): Map<ClassId, List<KtClassOrObject>> =
+        files.declarations<KtClassOrObject>()
+            .flatMap { klass -> supertypesOf(klass).mapNotNull { classIdOf(it) }.distinct().map { it to klass } }
+            .groupBy({ (id, _) -> id }, { (_, klass) -> klass })
+
+    private fun KaSession.composablesIn(files: List<KtFile>): Map<ClassId, List<KtNamedFunction>> =
+        files.declarations<KtNamedFunction>()
+            .filter { isComposable(it) }
+            .flatMap { function -> linksOf(function).contracts.map { it.id }.distinct().map { it to function } }
+            .groupBy({ (id, _) -> id }, { (_, function) -> function })
+
+    private fun KaSession.supertypesOf(klass: KtClassOrObject): List<KaType> =
+        klass.superTypeListEntries.mapNotNull { it.typeReference?.type }.flatMap { it.withSupertypes(this) }
 
     /** Whether something besides [component] implements [contract], also an interface or an abstract class that others can build on. */
-    fun KaSession.hasOtherImplementation(contract: ScreenContract, component: KtClass, files: List<KtFile>): Boolean =
-        implementations(contract, files).any {
+    fun KaSession.hasOtherImplementation(contract: ScreenContract, component: KtClass, compilation: ScreenCompilation): Boolean =
+        compilation.implementations(contract).any {
             // An `actual` class is the same class as its `expect` one.
             it.getClassId() != component.getClassId() && !testDoubles.run { isTestDouble(it, contract) }
         }
@@ -92,13 +115,30 @@ internal class ScreenContracts(
             .any { entry -> entry.typeReference?.type?.withSupertypes(this).orEmpty().any { classIdOf(it) == contract.id } }
 
     /** Whether an object, an enum or a data class implements [contract]: a tab or a route, which has no screen of its own. */
-    fun KaSession.listsDestinations(contract: ScreenContract, files: List<KtFile>): Boolean =
-        implementations(contract, files).any { it.isDestination() && !testDoubles.run { isTestDouble(it, contract) } } ||
+    fun KaSession.listsDestinations(contract: ScreenContract, compilation: ScreenCompilation): Boolean =
+        compilation.implementations(contract).any { it.isDestination() && !testDoubles.run { isTestDouble(it, contract) } } ||
             (contract.declaration == null && compiledNeighbours(contract).any { isDestinationOf(contract, it) })
 
-    /** The composables with [contract] in their signature. */
-    fun KaSession.composablesWith(contract: ScreenContract, files: List<KtFile>): List<KtNamedFunction> =
-        files.declarations<KtNamedFunction>().filter { isComposable(it) && contract in linksOf(it) }
+    /**
+     * Whether one of [others], the composables that take [contract], calls [candidate] and so is its parent.
+     * What [candidate] calls itself is its child, also when it calls back. A preview or a test double only shows it.
+     */
+    fun KaSession.isChild(candidate: KtNamedFunction, contract: ScreenContract, others: List<KtNamedFunction>): Boolean {
+        val known = others.filterNot { testDoubles.run { isTestDouble(it, contract) } }.toSet() + candidate
+        val calls = known.associateWith { calledBy(it).filter { called -> called in known } }
+        val children = mutableSetOf(candidate)
+        val open = ArrayDeque(children)
+        while (open.isNotEmpty()) {
+            open.addAll(calls.getValue(open.removeFirst()).filter { children.add(it) })
+        }
+        return calls.any { (caller, called) -> caller !in children && candidate in called }
+    }
+
+    /** The functions the source calls, by the resolved call and also inside lambdas. */
+    private fun KaSession.calledBy(function: KtNamedFunction): Set<KtNamedFunction> =
+        function.collectDescendantsOfType<KtCallExpression>()
+            .flatMap { it.resolveToCall()?.calls.orEmpty() }
+            .mapNotNullTo(mutableSetOf()) { call -> (call as? KaFunctionCall<*>)?.let { it.signature.symbol.psi as? KtNamedFunction } }
 
     fun KaSession.isComposable(function: KtNamedFunction): Boolean = function.annotationEntries.any { annotationIdOf(it) == COMPOSABLE }
 
@@ -137,13 +177,6 @@ internal class ScreenContracts(
         if (symbol.classKind != KaClassKind.INTERFACE || symbol.modality == KaSymbolModality.SEALED) return null
         return ScreenContract(id, name.removeSuffix(suffix), symbol.psi as? KtClass)
     }
-
-    private fun KaSession.implementations(contract: ScreenContract, files: List<KtFile>): List<KtClassOrObject> =
-        files.declarations<KtClassOrObject>().filter { klass ->
-            klass.superTypeListEntries.any { entry ->
-                entry.typeReference?.type?.withSupertypes(this).orEmpty().any { classIdOf(it) == contract.id }
-            }
-        }
 
     /** The type and every type inside it, such as `CheckoutScreen` in `List<CheckoutScreen>`. */
     private fun KaSession.partsOf(type: KaType, withFunctionTypes: Boolean = true): List<KaType> {

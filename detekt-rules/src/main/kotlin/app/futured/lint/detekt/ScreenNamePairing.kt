@@ -34,14 +34,15 @@ import org.jetbrains.kotlin.psi.KtNamedFunction
  * - An entry point is reported only when no composable with the contract has the right name and none may be the entry point or its host.
  *   Previews, test doubles, private composables, scaffolds with a composable slot and composables that return a value are neither.
  *   A second contract, a receiver, a generic, a nullable contract or a required parameter that is no callback silences the rule.
+ * - A composable that another one with the same contract calls is its child. The entry point's own children, previews
+ *   and test doubles don't count as callers.
  * - An entry point is checked in `main`, `commonMain` and `androidMain` only, so a desktop window is not.
  * - An interface that is sealed, or that an object, an enum or a data class implements, lists destinations and is no contract.
  * - Nothing is reported when the expected name is taken at the top level of the package.
  *
  * Known gaps:
  * - It sees one compilation. A second component in another module or in `iosMain` is invisible to it,
- *   and so is the entry point when a module holds only a public child composable. List such a name in [aliases].
- * - It doesn't look at who calls whom. A public child is reported when only a private composable or a scaffold calls it.
+ *   and so is the entry point when a module holds only a public child composable of it. List such a name in [aliases].
  * - Any composable with the right name and the contract keeps the rule silent, even one that is a preview or a scaffold.
  * - `expect` and `actual` entry points are not checked.
  * - The rule needs type resolution, so detekt skips it in code that only iOS compiles, such as `iosMain`.
@@ -93,15 +94,15 @@ class ScreenNamePairing(
     private fun KaSession.componentProblem(klass: KtClass, name: String): Finding? = with(contracts) {
         val contract = linksOf(klass).single ?: return null
         val expected = expectedNames(contract, componentSuffixes)
-        val files = sourceFiles()
+        if (name in expected.accepted) return null
+        val compilation = compilation(klass.project) ?: return null
         val contractFile = contract.declaration?.containingFile as? KtFile
-        val isOnlyComponent = name !in expected.accepted &&
-            !testDoubles.run { isTestDouble(klass, contract) } &&
+        val isOnlyComponent = !testDoubles.run { isTestDouble(klass, contract) } &&
             !isDecorator(klass, contract) &&
-            contractFile in files &&
+            contractFile in compilation.files &&
             contractFile?.sourceSet() == klass.containingKtFile.sourceSet() &&
-            !isNameTaken(expected, klass, files) &&
-            !hasOtherImplementation(contract, klass, files)
+            !isNameTaken(expected, klass, compilation.files) &&
+            !hasOtherImplementation(contract, klass, compilation)
         if (!isOnlyComponent) return null
         finding(
             klass,
@@ -116,11 +117,12 @@ class ScreenNamePairing(
         val contract = linksOf(function).single ?: return null
         val expected = expectedNames(contract, entryPointSuffixes)
         if (name in expected.accepted || entryPointRole(function, contract) != EntryPointRole.ENTRY_POINT) return null
-        val files = sourceFiles()
-        val others = composablesWith(contract, files) - function
+        val compilation = compilation(function.project) ?: return null
+        val others = compilation.composables(contract) - function
         val isOnlyEntryPoint = others.none { it.name in expected.accepted || entryPointRole(it, contract) != EntryPointRole.OTHER } &&
-            !isNameTaken(expected, function, files) &&
-            !listsDestinations(contract, files)
+            !isNameTaken(expected, function, compilation.files) &&
+            !listsDestinations(contract, compilation) &&
+            !isChild(function, contract, others)
         if (!isOnlyEntryPoint) return null
         finding(
             function,
