@@ -53,6 +53,8 @@ import org.jetbrains.kotlin.psi.psiUtil.parentsWithSelf
  * When a region has the name of the contract, the rule checks the class as usual.
  *
  * All fixes of one report fit together, in any order: see [InterfacePlan].
+ * This rule and [ClassMemberOrder] do not know each other's fixes. When both report one class, apply the fixes of this rule first
+ * and run detekt again, until this rule has no finding there. Only then apply those of [ClassMemberOrder].
  *
  * Without type resolution, in code that only iOS compiles, the rule still checks the regions of an interface that does not resolve:
  * their order, nesting, duplicates, and functions without `override` in them. detekt has no way to report the rest as unchecked

@@ -120,7 +120,7 @@ class PrintedFixTest {
 }
 
 /** A finding at [line] of a class body. */
-private class Found(
+internal class Found(
     val signature: String,
     val message: String,
     val line: Int,
@@ -169,23 +169,13 @@ private class RandomClass(
 }
 
 /** A class body that does what a fix says, in the words of the fix. */
-private class FixedClass(
-    code: List<String>,
+internal class FixedClass(
+    source: FixedSource,
 ) {
-    /** Compared by identity, because two markers can have the same text. */
-    private class Line(
-        val text: String,
-    )
+    private val lines = source.lines
+    private val moved = source.moved
 
-    private class Markers(
-        val start: Line,
-        val end: Line,
-    )
-
-    private val lines = code.map { Line(it) }.toMutableList()
-
-    /** What the fixes of the report have moved so far. */
-    private val moved = mutableSetOf<Line>()
+    constructor(code: List<String>) : this(FixedSource(code))
 
     var hadOneFinding = false
     var lastSignature: String? = null
@@ -210,7 +200,16 @@ private class FixedClass(
         lastFix = all.joinToString("\n") { fixOf(it) } + ", in\n$this\n"
         moved.clear()
         // Every name means what it does before the fixes, so all of them are read first.
-        all.map { read(fixOf(it)) }.forEach { it() }
+        all.map { read(it) }.forEach { it() }
+    }
+
+    /** Reads the fix of one finding, and returns what applies it. */
+    fun read(found: Found): () -> Unit = if (fixOf(found).startsWith("delete both markers")) readEmptyRegion(found) else read(fixOf(found))
+
+    /** The finding is at one of the two markers. */
+    private fun readEmptyRegion(found: Found): () -> Unit {
+        val region = regions().single { lines[found.line] in listOf(it.start, it.end) }
+        return { lines -= setOf(region.start, region.end) }
     }
 
     /** The first way to fix it, without explanations. */
@@ -230,9 +229,10 @@ private class FixedClass(
             val isMakingRoom = leaves != null && steps.isNotEmpty()
             val moving = readMoving(what, place, leaves)
             val putting = readPlace(place)
+            val isDone = readIsDone(place)
             steps += {
                 val whatMoves = moving().filter { !isMakingRoom || it in linesOf(checkNotNull(leaves)) }
-                if (whatMoves.isNotEmpty()) {
+                if (whatMoves.isNotEmpty() && !isDone(whatMoves)) {
                     lines -= whatMoves.toSet()
                     lines.addAll(putting(), whatMoves)
                     moved += whatMoves
@@ -245,6 +245,18 @@ private class FixedClass(
             steps.forEach { it() }
             emptied.filter { region -> region.start in lines && linesOf(region).all { it.text.startsWith("//") } }
                 .forEach { lines -= setOf(it.start, it.end) }
+        }
+    }
+
+    /** Returns whether a fix of another rule has moved something already, so that it stands below or above what this [place] names. */
+    private fun readIsDone(place: String): (List<Line>) -> Boolean {
+        val (side, name) = LOOSE.matchEntire(place)?.destructured ?: return { false }
+        val edge = edgeOf(name, side)
+        return { what ->
+            what.all {
+                it in moved &&
+                    if (side == "below") lines.indexOf(it) > lines.indexOf(edge) else lines.indexOf(it) < lines.indexOf(edge)
+            }
         }
     }
 
@@ -268,7 +280,7 @@ private class FixedClass(
                 }
             }
         }
-        return { parts.flatMap { it() } }
+        return { parts.flatMap { it() }.distinct() }
     }
 
     private fun readRegion(region: Markers, without: List<String>): () -> List<Line> {
@@ -399,6 +411,7 @@ private class FixedClass(
             "(.+?)(?: out of ($REGION_NAME|that region),?)? " +
                 "((?:to the (?:top|end) of the class, )?(?:directly )?(?:above|below) .+|(?:to the top|to the end|up to) .+)",
         )
+        val LOOSE = Regex("(above|below) ($REGION_NAME|$MEMBER)")
         val TARGET = Regex(
             "(?:to the (?:top|end) of the class, )?(?:directly )?(above|below) ($LIST)" +
                 "(?:, (?:after|before) ($OTHERS), which also goe?s? there)?",

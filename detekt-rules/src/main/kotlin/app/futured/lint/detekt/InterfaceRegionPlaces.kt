@@ -18,6 +18,7 @@ import org.jetbrains.kotlin.psi.KtObjectDeclaration
 import org.jetbrains.kotlin.psi.KtProperty
 import org.jetbrains.kotlin.psi.KtSecondaryConstructor
 import org.jetbrains.kotlin.psi.KtTypeAlias
+import org.jetbrains.kotlin.psi.psiUtil.startOffset
 import org.jetbrains.kotlin.psi.psiUtil.startOffsetSkippingComments
 
 /** How the messages call the members and regions of one class. */
@@ -224,6 +225,7 @@ internal class InterfaceRegionPlaces(
         val region = (mover.anchor.target as? Region)?.takeIf { target -> movers.none { it.what == target } } ?: return emptyList()
         return staying.filter { it.region == null && it.first in region }
             .filter { if (mover.anchor.side.isAbove) it.rank <= mover.rank else it.rank > mover.rank }.map { it.first }
+            .filter { body.canLeave(it, region) }
     }
 
     /** With [leaver], its own band counts, as it does once the function has left its region. */
@@ -433,5 +435,14 @@ internal class InterfaceRegionPlaces(
         val MOVER_ORDER = compareBy<Mover>({ it.closeness }, { it.rank }, { it.cluster })
     }
 }
+
+/**
+ * Whether [member] can leave the [region] it stands in. A property or `init` block can't when another one follows below the region:
+ * [ClassMemberOrder] then moves the functions of the region below that one, and it would go along and run too late.
+ */
+internal fun KtClassBody.canLeave(member: KtDeclaration, region: Region): Boolean =
+    !member.isState() || declarations.none { it.isState() && it.offset > region.end.startOffset }
+
+private fun KtDeclaration.isState() = this is KtProperty || this is KtClassInitializer
 
 private val KtDeclaration.offset: Int get() = startOffsetSkippingComments

@@ -131,7 +131,7 @@ class InterfaceRegionFixTest {
 }
 
 /** A finding at [line] of a class body. */
-private class PrintedFinding(
+internal class PrintedFinding(
     val signature: String,
     val message: String,
     val line: Int,
@@ -144,7 +144,7 @@ private class PrintedFinding(
  * Random members, one on a line. Most classes have their sections in order, so that [ClassMemberOrder] is silent about many of them,
  * and the overrides stand anywhere, alone or in regions with right and wrong names.
  */
-private class RandomImplementation(
+internal class RandomImplementation(
     private val random: Random,
     private val isDense: Boolean = false,
 ) {
@@ -209,25 +209,17 @@ private class RandomImplementation(
 }
 
 /** A class body that does what a fix says, in the words of the fix. */
-private class FixedImplementation(
-    code: List<String>,
+internal class FixedImplementation(
+    private val source: FixedSource,
 ) {
-    /** Compared by identity, because two markers can have the same text. */
-    private class Line(
-        var text: String,
-    )
-
-    private class Markers(
-        val start: Line,
-        val end: Line,
-    )
-
-    private val lines = code.map { Line(it) }.toMutableList()
+    private val lines = source.lines
     private var lastMoved: List<Line> = emptyList()
 
     /** Everything that a fix has moved so far, and the regions that one has created. */
-    private val moved = mutableSetOf<Line>()
-    private val newRegions = mutableMapOf<String, Markers>()
+    private val moved = source.moved
+    private val newRegions = source.newRegions
+
+    constructor(code: List<String>) : this(FixedSource(code))
 
     var hadOneFinding = false
     var lastIdentity: String? = null
@@ -254,15 +246,15 @@ private class FixedImplementation(
     fun apply(findings: List<PrintedFinding>) {
         lastIdentity = findings.last().identity
         lastFix = findings.joinToString("\n") { fixOf(it) } + ", in\n$this\n"
-        moved.clear()
-        newRegions.clear()
+        source.startReport()
         // Every name means what it does before the fixes, so all of them are read first.
         findings.map { read(it) }.forEach { it() }
     }
 
     private fun fixOf(finding: PrintedFinding) = finding.message.substringAfter("Fix: ").removeSuffix(".")
 
-    private fun read(finding: PrintedFinding): () -> Unit {
+    /** Reads the fix of one finding, and returns what applies it. */
+    fun read(finding: PrintedFinding): () -> Unit {
         val fix = fixOf(finding)
         val emptied = DELETE.findAll(fix).toList().flatMap { match -> namesIn(match.groupValues[1]) }.map { regionNamed(it) }
         // The region that a fix calls "the region" or "the inner one".
@@ -277,7 +269,8 @@ private class FixedImplementation(
 
     /** Reads one step, and returns what does it. The result of that is the region that the next step means with "it". */
     private fun read(step: String, subject: Markers?): (Markers?) -> Markers? {
-        val newName = NEW_NAME.matchEntire(step)?.let { it.groupValues[1] } ?: "Feature".takeIf { step.startsWith("name the region after") }
+        val newName = NEW_NAME.matchEntire(step)?.let { it.groupValues[1] }
+            ?: if (step.startsWith("name the region after")) source.nextFeatureName() else null
         val around = MARKERS_AROUND.matchEntire(step)
         val leaving = LEAVING.matchEntire(step)
         return when {

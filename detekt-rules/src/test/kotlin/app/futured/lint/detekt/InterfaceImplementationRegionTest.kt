@@ -156,6 +156,42 @@ class InterfaceImplementationRegionTest {
         }
 
         @Test
+        fun `leaves a property where it stands when another one follows below the region`() {
+            // The other rule moves the region below `second`. If `first` went along, it would start after `second`.
+            assertFixes(
+                "class A : Screen.SuspendActions, Closing",
+                """
+                    // region Closing
+                    override fun onClose() = Unit
+                    private val first = 1
+                    // endregion
+                    override suspend fun refresh() = Unit
+                    private val second = first
+                """,
+                "move `refresh()` into a new `// region Screen.SuspendActions`, directly above the region `Closing`",
+            )
+        }
+
+        @Test
+        fun `leaves a property in a feature group when another one follows below the group`() {
+            assertFixes(
+                "class A : Screen.Actions",
+                """
+                    // region Screen.Actions
+                    // region Search
+                    private val first = 1
+                    override fun onSearch(query: String) = Unit
+                    override fun onClose() = Unit
+                    // endregion
+                    // endregion
+                    override fun onOpen() = Unit
+                    private val second = first
+                """,
+                "move `onOpen()` into the region `Screen.Actions`, directly above the region `Search`",
+            )
+        }
+
+        @Test
         fun `puts the first region of an enum below its entries`() {
             assertFixes(
                 "enum class A : Screen.Actions",

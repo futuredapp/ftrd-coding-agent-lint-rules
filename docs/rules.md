@@ -165,6 +165,13 @@ class SyncUseCase : Runner {
 
 - The contracts are in `futured` › `useCaseContracts`, see [detekt overrides](../README.md#detekt).
 
+**When `ClassMemberOrder` reports the same class.**
+The two rules do not know each other's fixes, so fixes of both at once can clash:
+
+1. Apply the fixes of `InterfaceImplementationRegion`.
+2. Run detekt again, and repeat step 1 until this rule reports nothing in the class.
+3. Apply the fixes of `ClassMemberOrder` that detekt reports then, and run it again.
+
 What the rule can't check:
 
 - Code that only iOS compiles has no type resolution.

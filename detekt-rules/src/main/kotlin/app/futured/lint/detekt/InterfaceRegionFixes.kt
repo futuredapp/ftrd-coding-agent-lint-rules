@@ -153,7 +153,8 @@ internal class InterfaceRegionFixes(
 
     /** What has to leave the group [anchor], so that it does not stand between the group and the [moved] functions. */
     private fun leaving(anchor: Block, moved: List<String>, isInTheWay: (KtDeclaration) -> Boolean): String {
-        val members = anchor.region?.let { body.othersIn(it) }.orEmpty().filter { isInTheWay(it) && it !in places.leavers }
+        val members = anchor.region?.let { group -> body.othersIn(group).filter { body.canLeave(it, group) } }.orEmpty()
+            .filter { isInTheWay(it) && it !in places.leavers }
         if (members.isEmpty()) return ""
         return ", and move ${names.shown(
             members,
