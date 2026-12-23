@@ -62,6 +62,7 @@ private fun compact(code: String) = code.replace("-", "")
 - A region needs a name, at least one declaration and its `// endregion`. A name after `// endregion` must match.
 - Overloads with the same receiver type and name stand together, also across the boundary of a region.
   Private overloads in a public region may each stay next to their operation.
+  Overloads of another visibility each belong to the section of their visibility, so the rule compares those only when they follow each other.
 - Properties and `init` blocks run from top to bottom, so a function between them moves, not the property.
 - A class whose only interface is a use case contract needs no region. Its `execute`, or `build` in Arkitekt, is the first function.
   The contracts are in `futured` › `useCaseContracts`, see [detekt overrides](../README.md#detekt).
