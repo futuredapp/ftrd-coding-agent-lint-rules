@@ -10,7 +10,6 @@ import dev.detekt.api.config
 import org.jetbrains.kotlin.analysis.api.KaSession
 import org.jetbrains.kotlin.analysis.api.analyze
 import org.jetbrains.kotlin.psi.KtClass
-import org.jetbrains.kotlin.psi.KtClassOrObject
 import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.kotlin.psi.KtNamedDeclaration
 import org.jetbrains.kotlin.psi.KtNamedFunction
@@ -24,7 +23,8 @@ import org.jetbrains.kotlin.psi.KtNamedFunction
  * A component is a class that names the contract as its supertype, an entry point is a composable that takes the contract as a parameter.
  * Contracts are told apart by their qualified names.
  *
- * It decides by resolved types, never by how the source spells them, and a type that does not resolve silences the rule.
+ * It decides by resolved types, never by how the source spells them, and a type or an annotation that does not resolve silences the rule.
+ * A missing type argument, as in `OrderScreen<Model>`, leaves the contract of a component certain.
  *
  * It reports only what the compilation proves, and is silent in every other case:
  * - A missing component, entry point or platform is never a finding. Konsist's `screen-has-component` covers the missing component.
@@ -34,17 +34,21 @@ import org.jetbrains.kotlin.psi.KtNamedFunction
  * - An entry point is reported only when no composable with the contract has the right name and none may be the entry point or its host.
  *   Previews, test doubles, private composables, scaffolds with a composable slot and composables that return a value are neither.
  *   A second contract, a receiver, a generic, a nullable contract or a required parameter that is no callback silences the rule.
- * - A composable that another one with the same contract calls is its child. The entry point's own children, previews
- *   and test doubles don't count as callers.
+ * - An entry point has one parameter of the contract itself. A list, a state or an implementation of the contract silences the rule.
+ * - A composable is a child when another composable, or a property or a default with a lambda, calls it and takes the contract
+ *   or a more specific one. The entry point's own children, previews and test doubles don't count as callers.
+ *   Neither does a navigation host, which has no contract in its type.
  * - An entry point is checked in `main`, `commonMain` and `androidMain` only, so a desktop window is not.
  * - An interface that is sealed, or that an object, an enum or a data class implements, lists destinations and is no contract.
- * - Nothing is reported when the expected name is taken at the top level of the package.
+ * - Nothing is reported when the expected name is taken in the same package or class, unless this rule reports its owner too.
+ *   An entry point for another contract of the same name is an overload and doesn't take the name.
  *
  * Known gaps:
  * - It sees one compilation. A second component in another module or in `iosMain` is invisible to it,
  *   and so is the entry point when a module holds only a public child composable of it. List such a name in [aliases].
  * - Any composable with the right name and the contract keeps the rule silent, even one that is a preview or a scaffold.
  * - `expect` and `actual` entry points are not checked.
+ * - The shipped config skips a flavor such as `paidTestFlight`, because its name looks like an Android test folder such as `testDemo`.
  * - The rule needs type resolution, so detekt skips it in code that only iOS compiles, such as `iosMain`.
  * - It doesn't check Swift: the names of SwiftUI views and their models are up to the review.
  */
@@ -70,6 +74,7 @@ class ScreenNamePairing(
 
     private val testDoubles by lazy { ScreenTestDoubles(testDoubleWords) }
     private val contracts by lazy { ScreenContracts(contractSuffixes, testDoubles) }
+    private val entryPoints by lazy { ScreenEntryPoints(contracts, testDoubles) }
 
     /** Reads the options before the first declaration, so a wrong one fails also in a project without a mismatch. */
     override fun preVisit(root: KtFile) {
@@ -79,30 +84,34 @@ class ScreenNamePairing(
 
     override fun visitClass(klass: KtClass) {
         super.visitClass(klass)
-        val name = klass.name ?: return
-        if (!klass.canBeComponent()) return
-        analyze(klass) { componentProblem(klass, name) }?.let { report(it) }
+        if (klass.canBeComponent()) analyze(klass) { problem(klass) }?.let { report(it) }
     }
 
     override fun visitNamedFunction(function: KtNamedFunction) {
         super.visitNamedFunction(function)
-        val name = function.name ?: return
-        if (function.annotationEntries.isEmpty() || !function.containingKtFile.isInSharedOrAndroidSourceSet()) return
-        analyze(function) { entryPointProblem(function, name) }?.let { report(it) }
+        if (function.canBeEntryPoint()) analyze(function) { problem(function) }?.let { report(it) }
     }
 
-    private fun KaSession.componentProblem(klass: KtClass, name: String): Finding? = with(contracts) {
+    /** The finding for [declaration]. [renamed] are the declarations that wait for its name and get out of the way themselves. */
+    private fun KaSession.problem(declaration: KtNamedDeclaration, renamed: Set<KtNamedDeclaration> = emptySet()): Finding? = when {
+        declaration is KtClass && declaration.canBeComponent() -> componentProblem(declaration, renamed)
+        declaration is KtNamedFunction && declaration.canBeEntryPoint() -> entryPointProblem(declaration, renamed)
+        else -> null
+    }
+
+    private fun KaSession.componentProblem(klass: KtClass, renamed: Set<KtNamedDeclaration>): Finding? = with(contracts) {
+        val name = klass.name ?: return null
         val contract = linksOf(klass).single ?: return null
         val expected = expectedNames(contract, componentSuffixes)
         if (name in expected.accepted) return null
         val compilation = compilation(klass.project) ?: return null
         val contractFile = contract.declaration?.containingFile as? KtFile
         val isOnlyComponent = !testDoubles.run { isTestDouble(klass, contract) } &&
-            !isDecorator(klass, contract) &&
             contractFile in compilation.files &&
             contractFile?.sourceSet() == klass.containingKtFile.sourceSet() &&
-            !isNameTaken(expected, klass, compilation.files) &&
-            !hasOtherImplementation(contract, klass, compilation)
+            isOwnImplementation(klass, contract, compilation) &&
+            !hasOtherImplementation(contract, klass, compilation) &&
+            compilation.files.siblingsNamed(expected.names, klass).all { givesNameUp(it, renamed + klass) }
         if (!isOnlyComponent) return null
         finding(
             klass,
@@ -112,17 +121,20 @@ class ScreenNamePairing(
         )
     }
 
-    private fun KaSession.entryPointProblem(function: KtNamedFunction, name: String): Finding? = with(contracts) {
-        if (!isComposable(function)) return null
-        val contract = linksOf(function).single ?: return null
+    private fun KaSession.entryPointProblem(function: KtNamedFunction, renamed: Set<KtNamedDeclaration>): Finding? = with(contracts) {
+        val name = function.name
+        val contract = if (isComposable(function)) linksOf(function).single else null
+        if (name == null || contract == null) return null
         val expected = expectedNames(contract, entryPointSuffixes)
-        if (name in expected.accepted || entryPointRole(function, contract) != EntryPointRole.ENTRY_POINT) return null
+        if (name in expected.accepted || entryPoints.run { entryPointRole(function, contract) } != EntryPointRole.ENTRY_POINT) return null
         val compilation = compilation(function.project) ?: return null
         val others = compilation.composables(contract) - function
-        val isOnlyEntryPoint = others.none { it.name in expected.accepted || entryPointRole(it, contract) != EntryPointRole.OTHER } &&
-            !isNameTaken(expected, function, compilation.files) &&
+        val isOnlyEntryPoint = others.none { it.name in expected.accepted } &&
+            others.all { entryPoints.run { entryPointRole(it, contract) } == EntryPointRole.OTHER } &&
             !listsDestinations(contract, compilation) &&
-            !isChild(function, contract, others)
+            !entryPoints.run { isChild(function, contract, compilation) } &&
+            compilation.files.siblingsNamed(expected.names, function)
+                .all { isEntryPointOfAnother(it, contract) || givesNameUp(it, renamed + function) }
         if (!isOnlyEntryPoint) return null
         finding(
             function,
@@ -132,17 +144,15 @@ class ScreenNamePairing(
         )
     }
 
-    /** Whether the package has the expected name already. A declaration that is itself named after the wrong contract gives it up. */
-    private fun KaSession.isNameTaken(expected: ExpectedNames, declaration: KtNamedDeclaration, files: List<KtFile>): Boolean =
-        files.topLevelNamed(expected.names, declaration).any { other ->
-            val (links, suffixes) = when (other) {
-                is KtClassOrObject -> with(contracts) { linksOf(other) } to componentSuffixes
-                is KtNamedFunction -> with(contracts) { linksOf(other) } to entryPointSuffixes
-                else -> return true
-            }
-            val contract = links.single
-            contract == null || other.name in expectedNames(contract, suffixes).accepted
-        }
+    /** Only a declaration that this rule reports leaves its name. In a circle, where each waits for the next, all of them do. */
+    private fun KaSession.givesNameUp(owner: KtNamedDeclaration, renamed: Set<KtNamedDeclaration>): Boolean =
+        owner in renamed || problem(owner, renamed) != null
+
+    /** Two contracts of one name, such as `A.OrderScreen` and `B.OrderScreen`, have entry points that are overloads. */
+    private fun KaSession.isEntryPointOfAnother(owner: KtNamedDeclaration, contract: ScreenContract): Boolean = with(contracts) {
+        val other = (owner as? KtNamedFunction)?.takeIf { isComposable(it) }?.let { linksOf(it).single } ?: return false
+        other.id != contract.id && owner.name in expectedNames(other, entryPointSuffixes).accepted
+    }
 
     private fun expectedNames(contract: ScreenContract, suffixes: List<String>) = ExpectedNames(
         names = suffixes.map { contract.featurePrefix + it },

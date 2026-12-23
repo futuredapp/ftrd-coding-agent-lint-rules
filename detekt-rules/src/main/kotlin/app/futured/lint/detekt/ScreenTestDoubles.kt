@@ -36,6 +36,15 @@ internal class ScreenTestDoubles(
             findClass(id)?.annotations.orEmpty().any { isPreviewAnnotation(it.classId, seen + id) }
     }
 
+    /** Whether an annotation of the function or its parameters is missing, or one on their classes, which may make a multipreview. */
+    fun KaSession.hasUnresolvedAnnotation(function: KtNamedFunction): Boolean =
+        (function.annotationEntries + function.valueParameters.flatMap { it.annotationEntries }).any { !isResolved(annotationIdOf(it)) }
+
+    private fun KaSession.isResolved(id: ClassId?, seen: Set<ClassId> = emptySet()): Boolean {
+        if (id == null || id in seen) return id != null
+        return findClass(id)?.annotations?.all { isResolved(it.classId, seen + id) } ?: false
+    }
+
     private companion object {
         private val PACKAGES = listOf("androidx/compose/ui", "org/jetbrains/compose/ui", "androidx/compose/desktop/ui")
         val PREVIEWS = PACKAGES.map { ClassId.fromString("$it/tooling/preview/Preview") }

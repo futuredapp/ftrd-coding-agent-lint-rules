@@ -418,4 +418,106 @@ class ScreenNamePairingEntryPointTest {
         assertThat(lintScreenNames(misnamed, CHECKOUT_SCREEN, gift)).hasSize(1)
         assertThat(lintScreenNames(gift, CHECKOUT_SCREEN, misnamed)).hasSize(1)
     }
+
+    @ParameterizedTest
+    @ValueSource(
+        strings = [
+            "typealias Pages = List<CheckoutScreen>; @Composable fun Pager(screens: Pages = emptyList()) = Unit",
+            "interface State<T>; @Composable fun Pager(screen: State<CheckoutScreen>? = null) = Unit",
+            "class CheckoutComponent : CheckoutScreen; @Composable fun Pager(screen: CheckoutComponent = CheckoutComponent()) = Unit",
+        ],
+    )
+    fun `needs one direct parameter of the contract itself`(declarations: String) {
+        val contract = "package shop.checkout\n\ninterface CheckoutScreen"
+
+        assertThat(lintScreenNames(file(declarations), contract)).isEmpty()
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+        strings = [
+            "@Composable fun GuestScreenUi(screen: GuestScreen) { Header(screen) }",
+            "@Composable fun GuestScreen.Render() { Header(this) }",
+            "@Composable fun <T : GuestScreen> Render(screen: T) { Header(screen) }",
+        ],
+    )
+    fun `takes a parent with a more specific contract for a parent`(parent: String) {
+        val header = "@Composable fun Header(screen: CheckoutScreen) = Unit"
+
+        assertThat(lintScreenNames(file("interface GuestScreen : CheckoutScreen", header, parent), CHECKOUT_SCREEN)).isEmpty()
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+        strings = [
+            "private val Route: @Composable (CheckoutScreen) -> Unit = { Header(it) }",
+            "typealias Content = @Composable (CheckoutScreen) -> Unit; private val Route: Content = { Header(it) }",
+            "private val Route: @Composable CheckoutScreen.() -> Unit = { Header(this) }",
+            "private val Route: @Composable (CheckoutScreen) -> Unit get() = { Header(it) }",
+            "private val Route = @Composable { screen: CheckoutScreen -> Header(screen) }",
+            "interface GuestScreen : CheckoutScreen; private val Route: @Composable (GuestScreen) -> Unit = { Header(it) }",
+            "@Composable fun Frame(content: @Composable (CheckoutScreen) -> Unit = { Header(it) }) = Unit",
+            "private fun route(): @Composable (CheckoutScreen) -> Unit = { Header(it) }",
+        ],
+    )
+    fun `takes a composable lambda with the contract for a parent`(parent: String) {
+        val header = "@Composable fun Header(screen: CheckoutScreen) = Unit"
+
+        assertThat(lintScreenNames(file(header, parent), CHECKOUT_SCREEN)).isEmpty()
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+        strings = [
+            "class Child(val screen: CheckoutScreen); @Composable fun Navigation(child: Child) { PaymentScreenUi(child.screen) }",
+            "class Child(val screen: CheckoutScreen); @Composable fun Host(child: Child) { child.screen.let { PaymentScreenUi(it) } }",
+            "class Child(val screen: CheckoutScreen); val Navigation: @Composable (Child) -> Unit = { PaymentScreenUi(it.screen) }",
+            "val PreviewRoute: @Composable (CheckoutScreen) -> Unit = { PaymentScreenUi(it) }",
+        ],
+    )
+    fun `reports an entry point that a navigation host or its own lambda calls`(caller: String) {
+        val entryPoint = "@Composable fun PaymentScreenUi(screen: CheckoutScreen) = Unit"
+
+        assertThat(lintScreenNames(file(entryPoint, caller), CHECKOUT_SCREEN)).hasSize(1)
+    }
+
+    @Test
+    fun `takes a lambda that the entry point calls for its child`() {
+        val entryPoint = "@Composable fun PaymentScreenUi(screen: CheckoutScreen) { Content(screen) }"
+        val content = "private val Content: @Composable (CheckoutScreen) -> Unit = { PaymentScreenUi(it) }"
+
+        assertThat(lintScreenNames(file(entryPoint, content), CHECKOUT_SCREEN)).hasSize(1)
+    }
+
+    @Test
+    fun `takes a nullable Unit for a value`() {
+        val sale = file("interface SaleScreen { val title: String? }")
+        val banner = "@Composable fun Label(text: String) = Unit; @Composable fun Banner(s: SaleScreen) = s.title?.let { Label(it) }"
+
+        assertThat(lintScreenNames(file(banner), CHECKOUT_SCREEN, sale)).isEmpty()
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+        strings = [
+            "@Missing annotation class Phones; @Phones @Composable fun Showcase(screen: CheckoutScreen) = Unit",
+            "@Missing annotation class A; @A annotation class Phones; @Phones @Composable fun Show(screen: CheckoutScreen) = Unit",
+            "@Composable fun Frame(screen: CheckoutScreen, content: @Ui () -> Unit) = Unit",
+            "typealias Slot = @Ui () -> Unit; @Composable fun Frame(screen: CheckoutScreen, content: Slot) = Unit",
+            "typealias Slot = @Ui () -> Unit; typealias Top = Slot; @Composable fun Frame(screen: CheckoutScreen, content: Top?) = Unit",
+        ],
+    )
+    fun `stays silent when an annotation in a signature may be a preview or a slot`(declarations: String) {
+        assertThat(lintScreenNames(file(declarations), CHECKOUT_SCREEN, allowMissingTypes = true)).isEmpty()
+    }
+
+    @Test
+    fun `reports next to an overload for a contract of the same name`() {
+        val contracts = "object A { interface OrderScreen }; object B { interface OrderScreen }"
+        val first = "@Composable fun OrderScreenUi(screen: A.OrderScreen) = Unit"
+        val second = "@Composable fun PaymentScreenUi(screen: B.OrderScreen) = Unit"
+
+        assertThat(lintScreenNames(file(contracts, first, second), CHECKOUT_SCREEN).map { it.entity.signature })
+            .containsExactly("PaymentScreenUi(shop.android.B.OrderScreen)")
+    }
 }

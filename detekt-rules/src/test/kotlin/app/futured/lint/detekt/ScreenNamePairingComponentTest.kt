@@ -466,4 +466,58 @@ class ScreenNamePairingComponentTest {
                 .hasStackTraceContaining("futured > ScreenNamePairing > $option")
         }
     }
+
+    @ParameterizedTest
+    @ValueSource(
+        strings = [
+            "actual class PaymentComponent : CheckoutScreen, shop.cart.CartScreen",
+            "actual class PaymentComponent(screen: CheckoutScreen) : CheckoutScreen by screen",
+            "actual class PaymentComponent : CheckoutScreen, Missing",
+        ],
+    )
+    fun `looks at the expect class and its actual ones together`(actual: String) {
+        val contract = "package shop.checkout\n\ninterface CheckoutScreen"
+        val expect = "package shop.checkout\n\nexpect class PaymentComponent : CheckoutScreen"
+        fun lint(other: String) =
+            lintScreenNames(expect, contract, CART_SCREEN, "package shop.checkout\n\n$other", allowMissingTypes = true)
+
+        assertThat(lint("actual class PaymentComponent : CheckoutScreen")).hasSize(1)
+        assertThat(lint(actual)).isEmpty()
+    }
+
+    @Test
+    fun `looks for the expected name next to the component`() {
+        fun lint(vararg declarations: String) = lintScreenNames(
+            "package shop.checkout; " + declarations.joinToString("; "),
+            "package shop.checkout; interface CheckoutScreen",
+        )
+
+        assertThat(lint("class Group { class CheckoutComponent; class PaymentComponent : CheckoutScreen }")).isEmpty()
+        assertThat(lint("class CheckoutComponent", "class Group { class PaymentComponent : CheckoutScreen }")).hasSize(1)
+    }
+
+    @Test
+    fun `counts a name as free only when the rule reports its owner`() {
+        val contracts = "package shop.checkout; interface CheckoutScreen; interface CartScreen; interface GiftScreen"
+        fun lint(vararg classes: String) =
+            lintScreenNames("package shop.checkout; " + classes.joinToString("; "), contracts).map { it.entity.signature }
+
+        // The name belongs to one of several components of the cart, which are free in their names.
+        assertThat(lint("class PaymentComponent : CheckoutScreen", "class CheckoutComponent : CartScreen", "class Other : CartScreen"))
+            .isEmpty()
+        // The owner cannot move either, because its own name is taken.
+        assertThat(lint("class PaymentComponent : CheckoutScreen", "class CheckoutComponent : CartScreen", "object CartComponent"))
+            .isEmpty()
+        // Three in a circle all move.
+        assertThat(
+            lint("class CartComponent : CheckoutScreen", "class GiftComponent : CartScreen", "class CheckoutComponent : GiftScreen"),
+        ).hasSize(3)
+    }
+
+    @Test
+    fun `reports when only a type argument of the contract does not resolve`() {
+        val code = "package shop.order; interface OrderScreen<T>; class PaymentComponent : OrderScreen<Model>"
+
+        assertThat(lintScreenNames(code, allowMissingTypes = true)).hasSize(1)
+    }
 }

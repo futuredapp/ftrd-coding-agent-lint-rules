@@ -64,20 +64,20 @@ class ScreenNamePairingRunTest {
     @ParameterizedTest
     @CsvSource("main, 1", "androidMain, 1", "commonMain, 1", "desktopMain, 0", "jvmMain, 0", "free, 0", "debug, 0")
     fun `needs the entry point in a shared or an Android source set`(sourceSet: String, findings: Int) {
-        write("src/main/kotlin/androidx/compose/runtime/Composable.kt", "package androidx.compose.runtime\n\nannotation class Composable")
-        write("src/main/kotlin/shop/checkout/CheckoutScreen.kt", CHECKOUT_SCREEN)
-        write(
-            "src/$sourceSet/kotlin/shop/PaymentScreenUi.kt",
-            """
-                package shop
+        writeEntryPoint("src/$sourceSet/kotlin/shop")
 
-                import androidx.compose.runtime.Composable
-                import shop.checkout.CheckoutScreen
+        assertThat(run(AnalysisMode.Full)).hasSize(findings)
+    }
 
-                @Composable
-                fun PaymentScreenUi(screen: CheckoutScreen) = Unit
-            """.trimIndent(),
-        )
+    @ParameterizedTest
+    @CsvSource(
+        "app/src/commonMain/kotlin/com/src/features, 1",
+        "app/src/desktopMain/kotlin/com/src/main, 0",
+        "src/work/app/src/commonMain/kotlin/shop, 1",
+        "src/main/app/src/desktopMain/kotlin/shop, 0",
+    )
+    fun `finds the source set next to other folders named src`(folder: String, findings: Int) {
+        writeEntryPoint(folder)
 
         assertThat(run(AnalysisMode.Full)).hasSize(findings)
     }
@@ -122,6 +122,23 @@ class ScreenNamePairingRunTest {
         write(path, "$CHECKOUT_SCREEN\n\n" + component.substringAfter("\n"))
 
         assertThat(run(AnalysisMode.Full)).hasSize(1)
+    }
+
+    private fun writeEntryPoint(folder: String) {
+        write("src/main/kotlin/androidx/compose/runtime/Composable.kt", "package androidx.compose.runtime\n\nannotation class Composable")
+        write("src/main/kotlin/shop/checkout/CheckoutScreen.kt", CHECKOUT_SCREEN)
+        write(
+            "$folder/PaymentScreenUi.kt",
+            """
+                package shop
+
+                import androidx.compose.runtime.Composable
+                import shop.checkout.CheckoutScreen
+
+                @Composable
+                fun PaymentScreenUi(screen: CheckoutScreen) = Unit
+            """.trimIndent(),
+        )
     }
 
     private fun write(path: String, code: String) {
