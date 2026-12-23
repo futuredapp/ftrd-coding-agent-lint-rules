@@ -21,7 +21,7 @@ class FuturedRuleSetProviderTest {
     fun `switches every rule on`() {
         assertThat(config.valueOrNull<Boolean>("active")).isTrue()
         assertThat(ruleSet.rules.keys.map { it.value })
-            .containsExactlyInAnyOrder("UseCaseShape", "SuppressWithReason", "ReturnCount", "DecisionComplexMethod")
+            .containsExactlyInAnyOrder("UseCaseShape", "SuppressWithReason", "ReturnCount", "DecisionComplexMethod", "ScreenNamePairing")
         assertThat(ruleSet.rules.keys).allMatch { config.subConfig(it.value).valueOrNull<Boolean>("active") == true }
     }
 

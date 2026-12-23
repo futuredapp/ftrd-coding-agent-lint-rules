@@ -19,6 +19,7 @@ class FuturedRuleSetProvider : RuleSetProvider {
             ::SuppressWithReason,
             ::ReturnCount,
             ::DecisionComplexMethod,
+            ::ScreenNamePairing,
         ),
     )
 }

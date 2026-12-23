@@ -31,3 +31,20 @@ futured:
     # It replaces detekt's complexity>CyclomaticComplexMethod, so each @Suppress written for that rule works on this one too.
     aliases: ['CyclomaticComplexMethod', 'complexity:CyclomaticComplexMethod', 'complexity.CyclomaticComplexMethod']
     allowedComplexity: 14
+  ScreenNamePairing:
+    active: true
+    contractSuffixes:
+      - 'Screen'
+    componentSuffixes:
+      - 'Component'
+    entryPointSuffixes:
+      - 'ScreenUi'
+    testDoubleWords:
+      - 'Preview'
+      - 'Mock'
+      - 'Fake'
+      - 'Stub'
+    # Names that differ on purpose, such as 'com.example.CheckoutScreen=GuestCheckoutComponent'.
+    aliases: []
+    # The same test folders as in detekt's default config, and the copy-paste screen scaffold of the KMP template.
+    excludes: ['**/test/**', '**/androidTest/**', '**/commonTest/**', '**/jvmTest/**', '**/androidUnitTest/**', '**/androidInstrumentedTest/**', '**/androidHostTest/**', '**/jsTest/**', '**/webTest/**', '**/iosTest/**', '**/_template/**', '**/_Template*']

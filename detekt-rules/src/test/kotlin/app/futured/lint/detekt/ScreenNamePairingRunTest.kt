@@ -1,0 +1,117 @@
+package app.futured.lint.detekt
+
+import dev.detekt.api.Issue
+import dev.detekt.tooling.api.AnalysisMode
+import dev.detekt.tooling.api.DetektProvider
+import dev.detekt.tooling.api.IssuesFound
+import dev.detekt.tooling.dsl.ProcessingSpecBuilder
+import org.assertj.core.api.Assertions.assertThat
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.CsvSource
+import org.junit.jupiter.params.provider.ValueSource
+import java.nio.file.Path
+import kotlin.io.path.createDirectories
+import kotlin.io.path.writeText
+
+/** The rule in a real detekt run with the shipped `config/config.yml`, on files in the folders of a project. */
+class ScreenNamePairingRunTest {
+
+    @TempDir
+    lateinit var project: Path
+
+    private val component = """
+        package shop.checkout
+
+        class PaymentComponent(override val actions: CheckoutScreen.Actions) : CheckoutScreen
+    """.trimIndent()
+
+    @Test
+    fun `reports with type resolution, and light mode skips the rule`() {
+        write("src/commonMain/kotlin/shop/checkout/CheckoutScreen.kt", CHECKOUT_SCREEN)
+        write("src/commonMain/kotlin/shop/checkout/PaymentComponent.kt", component)
+
+        assertThat(run(AnalysisMode.Full).map { it.entity.signature }).containsExactly("PaymentComponent\$PaymentComponent")
+        assertThat(run(AnalysisMode.Light)).isEmpty()
+    }
+
+    @Test
+    fun `stays silent in full mode when the types are missing`() {
+        write("src/iosMain/kotlin/shop/checkout/PaymentComponent.kt", component)
+        write("src/androidMain/kotlin/shop/PaymentScreenUi.kt", "@Composable fun PaymentScreenUi(screen: CheckoutScreen) = Unit")
+
+        assertThat(run(AnalysisMode.Full)).isEmpty()
+    }
+
+    @ParameterizedTest
+    @CsvSource(
+        // Another platform or flavor can hold the other implementation.
+        "commonMain, androidMain, 0",
+        "main, debug, 0",
+        "free, free, 1",
+        "androidMain, androidMain, 1",
+        "main, main, 1",
+    )
+    fun `needs the component in the source set of its contract`(contractSet: String, componentSet: String, findings: Int) {
+        write("src/$contractSet/kotlin/shop/checkout/CheckoutScreen.kt", CHECKOUT_SCREEN)
+        write("src/$componentSet/kotlin/shop/checkout/PaymentComponent.kt", component)
+
+        assertThat(run(AnalysisMode.Full)).hasSize(findings)
+    }
+
+    @ParameterizedTest
+    @CsvSource("main, 1", "androidMain, 1", "commonMain, 1", "free, 0", "debug, 0")
+    fun `needs the entry point in a source set without variants`(sourceSet: String, findings: Int) {
+        write("src/main/kotlin/androidx/compose/runtime/Composable.kt", "package androidx.compose.runtime\n\nannotation class Composable")
+        write("src/main/kotlin/shop/checkout/CheckoutScreen.kt", CHECKOUT_SCREEN)
+        write(
+            "src/$sourceSet/kotlin/shop/PaymentScreenUi.kt",
+            """
+                package shop
+
+                import androidx.compose.runtime.Composable
+                import shop.checkout.CheckoutScreen
+
+                @Composable
+                fun PaymentScreenUi(screen: CheckoutScreen) = Unit
+            """.trimIndent(),
+        )
+
+        assertThat(run(AnalysisMode.Full)).hasSize(findings)
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+        strings = [
+            "src/test/kotlin/shop/PaymentComponent.kt",
+            "src/commonTest/kotlin/shop/PaymentComponent.kt",
+            "src/androidHostTest/kotlin/shop/PaymentComponent.kt",
+            "src/commonMain/kotlin/shop/_template/PaymentComponent.kt",
+            "src/commonMain/kotlin/shop/_TemplateComponent.kt",
+        ],
+    )
+    fun `skips tests and the template scaffolds`(path: String) {
+        write(path, "$CHECKOUT_SCREEN\n\n" + component.substringAfter("\n"))
+
+        assertThat(run(AnalysisMode.Full)).isEmpty()
+    }
+
+    private fun write(path: String, code: String) {
+        project.resolve(path).also { it.parent.createDirectories() }.writeText(code)
+    }
+
+    private fun run(mode: AnalysisMode): List<Issue> {
+        val spec = ProcessingSpecBuilder().apply {
+            project {
+                basePath = project
+                inputPaths = listOf(project)
+                analysisMode = mode
+            }
+            config { resources = listOf(checkNotNull(ScreenNamePairing::class.java.getResource("/config/config.yml"))) }
+        }.build()
+        val result = DetektProvider.load().get(spec).run()
+        assertThat(result.error).matches({ it == null || it is IssuesFound }, "is no crash")
+        return checkNotNull(result.container).issues.filter { it.ruleInstance.id == "ScreenNamePairing" }
+    }
+}
