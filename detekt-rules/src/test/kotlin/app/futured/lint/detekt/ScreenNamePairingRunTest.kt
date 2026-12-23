@@ -126,6 +126,23 @@ class ScreenNamePairingRunTest {
         assertThat(run(AnalysisMode.Full)).hasSize(1)
     }
 
+    @ParameterizedTest
+    @CsvSource(
+        "checkEntryPoints: true, PaymentComponent PaymentScreenUi",
+        "checkComponents: false, PaymentScreenUi",
+        "checkEntryPoints: false, PaymentComponent",
+    )
+    fun `takes a switch from the config file of a project`(override: String, reported: String) {
+        write("src/main/kotlin/shop/checkout/PaymentComponent.kt", component)
+        writeEntryPoint("src/main/kotlin/shop")
+        write("config/lint-overrides.yml", "futured: { ScreenNamePairing: { $override } }")
+
+        val issues = run(AnalysisMode.Full, overrides = project.resolve("config/lint-overrides.yml"))
+
+        assertThat(issues.map { it.entity.signature.substringBefore('(').substringBefore('$') })
+            .containsExactlyInAnyOrderElementsOf(reported.split(" "))
+    }
+
     private fun writeEntryPoint(folder: String) {
         write("src/main/kotlin/androidx/compose/runtime/Composable.kt", "package androidx.compose.runtime\n\nannotation class Composable")
         write("src/main/kotlin/shop/checkout/CheckoutScreen.kt", CHECKOUT_SCREEN)
@@ -147,14 +164,23 @@ class ScreenNamePairingRunTest {
         project.resolve(path).also { it.parent.createDirectories() }.writeText(code)
     }
 
-    private fun run(mode: AnalysisMode): List<Issue> {
+    /** With [overrides] the configs are those of a project: the default config, the team config and `config/lint-overrides.yml`. */
+    private fun run(mode: AnalysisMode, overrides: Path? = null): List<Issue> {
         val spec = ProcessingSpecBuilder().apply {
             project {
                 basePath = project
                 inputPaths = listOf(project)
                 analysisMode = mode
             }
-            config { resources = listOf(checkNotNull(ScreenNamePairing::class.java.getResource("/config/config.yml"))) }
+            config {
+                if (overrides == null) {
+                    resources = listOf(checkNotNull(ScreenNamePairing::class.java.getResource("/config/config.yml")))
+                } else {
+                    // It includes the config.yml in the jar of the rules.
+                    useDefaultConfig = true
+                    configPaths = listOf(Path.of(System.getProperty("teamDetektConfig")), overrides)
+                }
+            }
         }.build()
         val result = DetektProvider.load().get(spec).run()
         assertThat(result.error).matches({ it == null || it is IssuesFound }, "is no crash")

@@ -24,6 +24,9 @@ import org.jetbrains.kotlin.psi.KtNamedFunction
  * An entry point is a composable that takes the contract as a parameter and whose own name ends with one of [entryPointSuffixes].
  * Contracts are told apart by their qualified names.
  *
+ * [checkComponents] and [checkEntryPoints] switch each of the two checks off. A declaration whose check is off is never reported,
+ * so it keeps its name: that name is taken for the other check.
+ *
  * It decides by resolved types, never by how the source spells them, and a type or an annotation that does not resolve silences the rule.
  * A missing type argument, as in `OrderScreen<Model>`, leaves the contract of a component certain.
  *
@@ -45,7 +48,7 @@ import org.jetbrains.kotlin.psi.KtNamedFunction
  * - An `expect` component is judged together with its `actual` part, and not at all when that part can't be found.
  * - An interface that is sealed, or that an object, an enum or a data class implements, lists destinations and is no contract.
  * - Nothing is reported when the expected name is taken in the same package or class, unless this rule reports its owner too.
- *   A suppressed owner keeps its name, and two components that need the same name are both left alone.
+ *   A suppressed owner and one whose check is off keep their names, and two components that need the same name are both left alone.
  *   An entry point for another contract of the same name is an overload and doesn't take the name.
  *
  * Known gaps:
@@ -63,6 +66,12 @@ class ScreenNamePairing(
     config: Config = Config.empty,
 ) : Rule(config, DESCRIPTION),
     RequiresAnalysisApi {
+
+    @Configuration("Whether a component has the name of its contract, such as `CheckoutComponent` for `CheckoutScreen`")
+    private val checkComponents: Boolean by config(true)
+
+    @Configuration("Whether an Android entry composable has the name of its contract, such as `CheckoutScreenUi` for `CheckoutScreen`")
+    private val checkEntryPoints: Boolean by config(true)
 
     @Configuration("Name endings that make an interface a screen contract. The rest of the name is the feature prefix")
     private val contractSuffixes: List<String> by config(listOf("Screen")) { requireSuffixes("contractSuffixes", it) }
@@ -86,23 +95,31 @@ class ScreenNamePairing(
     /** Reads the options before the first declaration, so a wrong one fails also in a project without a mismatch. */
     override fun preVisit(root: KtFile) {
         super.preVisit(root)
-        listOf(contractSuffixes, componentSuffixes, entryPointSuffixes, testDoubleWords, aliases)
+        listOf(checkComponents, checkEntryPoints, contractSuffixes, componentSuffixes, entryPointSuffixes, testDoubleWords, aliases)
     }
 
     override fun visitClass(klass: KtClass) {
         super.visitClass(klass)
-        if (klass.canBeComponent()) analyze(klass) { problem(klass) }?.let { report(it) }
+        if (isChecked(klass)) analyze(klass) { problem(klass) }?.let { report(it) }
     }
 
     override fun visitNamedFunction(function: KtNamedFunction) {
         super.visitNamedFunction(function)
-        if (function.canBeEntryPoint(entryPointSuffixes)) analyze(function) { problem(function) }?.let { report(it) }
+        if (isChecked(function)) analyze(function) { problem(function) }?.let { report(it) }
+    }
+
+    /** Whether the rule can report [declaration] at all. The switches take effect here only. */
+    private fun isChecked(declaration: KtNamedDeclaration): Boolean = when (declaration) {
+        is KtClass -> checkComponents && declaration.canBeComponent()
+        is KtNamedFunction -> checkEntryPoints && declaration.canBeEntryPoint(entryPointSuffixes)
+        else -> false
     }
 
     /** The finding for [declaration]. [renamed] are the declarations that wait for its name and get out of the way themselves. */
     private fun KaSession.problem(declaration: KtNamedDeclaration, renamed: Set<KtNamedDeclaration> = emptySet()): Finding? = when {
-        declaration is KtClass && declaration.canBeComponent() -> componentProblem(declaration, renamed)
-        declaration is KtNamedFunction && declaration.canBeEntryPoint(entryPointSuffixes) -> entryPointProblem(declaration, renamed)
+        !isChecked(declaration) -> null
+        declaration is KtClass -> componentProblem(declaration, renamed)
+        declaration is KtNamedFunction -> entryPointProblem(declaration, renamed)
         else -> null
     }
 
@@ -137,7 +154,7 @@ class ScreenNamePairing(
 
     /** `guest.OrderScreen` and `member.OrderScreen` both ask for an `OrderComponent`, and one package holds only one. */
     private fun KaSession.needsOneOf(names: List<String>, other: KtClass): Boolean {
-        val contract = (if (other.canBeComponent()) contractToFollow(other) else null) ?: return false
+        val contract = (if (isChecked(other)) contractToFollow(other) else null) ?: return false
         return expectedNames(contract, componentSuffixes).names.any { it in names }
     }
 

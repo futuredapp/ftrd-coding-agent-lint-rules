@@ -33,6 +33,10 @@ futured:
     allowedComplexity: 14
   ScreenNamePairing:
     active: true
+    # The component has the name of its contract: CheckoutScreen and CheckoutComponent.
+    checkComponents: true
+    # The Android entry composable has the name of its contract: CheckoutScreen and CheckoutScreenUi.
+    checkEntryPoints: true
     contractSuffixes:
       - 'Screen'
     componentSuffixes:
