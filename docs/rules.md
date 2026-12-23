@@ -112,6 +112,23 @@ What is the main declaration:
 | One use case, and types that its signatures use | The use case |
 | Several equal types, or only functions | None. Any descriptive name is fine |
 
+A project can switch four parts off, alone or together, in `config/lint-overrides.yml`. The team value of each is `true`:
+
+```yaml
+futured:
+  FileDeclarationOrder:
+    checkPreviews: false # reason: each preview stands below its composable
+```
+
+| Switch | What it checks | With `false` |
+| --- | --- | --- |
+| `checkFileName` | The file has the name of its main declaration | No finding about the name. The name still helps to find the main declaration |
+| `checkFunctionOrder` | Sections 5 to 7: public, internal, private | Functions may have any order, but stay below the main declaration and the types. A function of any visibility between two overloads separates them |
+| `checkOverloads` | Overloads stand together | They may stand apart, each in the section of its visibility |
+| `checkPreviews` | Section 8: previews, their providers and preview helpers come last | They may stand anywhere, also in a region. When a region moves, they go along. They are still never the main declaration |
+
+The order of the main declaration, its implementation and the types, the region markers and what a region may hold have no switch.
+
 - The rule checks a file name when several types are visible and one is clearly the main one. The other names belong to ktlint's `standard:filename`.
   That rule leaves out one case, so this one reports it: one regular type, and functions that all have it in their signature, such as `class Search` and `fun open(search: Search)` in `Helpers.kt`.
   A file with a model and its mapping functions keeps its descriptive name.

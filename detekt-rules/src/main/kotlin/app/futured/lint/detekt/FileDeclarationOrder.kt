@@ -20,10 +20,12 @@ import app.futured.lint.detekt.layout.label
 import app.futured.lint.detekt.layout.parseRegions
 import com.intellij.psi.PsiElement
 import dev.detekt.api.Config
+import dev.detekt.api.Configuration
 import dev.detekt.api.Entity
 import dev.detekt.api.Finding
 import dev.detekt.api.Location
 import dev.detekt.api.Rule
+import dev.detekt.api.config
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.KtClassOrObject
 import org.jetbrains.kotlin.psi.KtDeclaration
@@ -65,6 +67,14 @@ import org.jetbrains.kotlin.psi.psiUtil.startOffsetSkippingComments
  * see [PreviewHelpers]. One production user makes it production code.
  * It may stand in its own section or anywhere among the previews, and it never makes another declaration wrong.
  *
+ * Four options switch a part off, and each of them is on by default. The rule then ignores what the part is about:
+ *
+ * - `checkFileName`: the name of the file. It still helps to find the main declaration.
+ * - `checkFunctionOrder`: sections 5 to 7. The functions may have any order, but stay below the types.
+ *   Then a function of any visibility between two overloads separates them.
+ * - `checkOverloads`: overloads that do not stand together. An overload may still stand next to a more visible one.
+ * - `checkPreviews`: previews, their providers and preview helpers. They may stand anywhere, and go along with a region that moves.
+ *
  * All fixes of one report lead to one layout, see [FileTarget]. So they fit together in any order.
  *
  * A top-level property never has to move, because that can change the initialization. A type alias may stand anywhere too.
@@ -96,6 +106,18 @@ class FileDeclarationOrder(
     config: Config = Config.empty,
 ) : Rule(config, DESCRIPTION) {
 
+    @Configuration("if a file has to have the name of its main declaration")
+    private val checkFileName: Boolean by config(true)
+
+    @Configuration("if public functions stand above internal ones, and those above private ones")
+    private val checkFunctionOrder: Boolean by config(true)
+
+    @Configuration("if overloads have to stand together")
+    private val checkOverloads: Boolean by config(true)
+
+    @Configuration("if previews, their providers and their helpers come last")
+    private val checkPreviews: Boolean by config(true)
+
     private val useCases by lazy(LazyThreadSafetyMode.NONE) { UseCaseContracts.from(config) }
 
     override fun visitKtFile(file: KtFile) {
@@ -103,7 +125,8 @@ class FileDeclarationOrder(
         val packageName = file.packageFqName
         val path = (if (packageName.isRoot) "" else "$packageName.") + file.name
         val identities = mutableMapOf<String, Int>()
-        FileLayout(file, useCases).problems().sortedBy { it.location.textRange.startOffset }.forEach { problem ->
+        val checks = FileChecks(checkFileName, checkFunctionOrder, checkOverloads, checkPreviews)
+        FileLayout(file, useCases, checks).problems().sortedBy { it.location.textRange.startOffset }.forEach { problem ->
             // Only malformed markers and declarations with one signature can still be equal.
             val number = identities.merge(problem.identity, 1, Int::plus) ?: 1
             val signature = "$path$${problem.identity}" + if (number > 1) " #$number" else ""
@@ -128,6 +151,7 @@ private class FileProblem(
 private class FileLayout(
     private val file: KtFile,
     useCases: UseCaseContracts,
+    private val checks: FileChecks,
 ) {
     private val name = "`${file.name}`"
     private val baseName = file.baseName
@@ -158,8 +182,11 @@ private class FileLayout(
 
     /** Previews are not among them, because they have a section of their own, nor what only previews use. */
     private val functions = declarations.filterIsInstance<KtNamedFunction>()
-        .filter { roles[it] !in setOf(DeclarationRole.PREVIEW, DeclarationRole.PREVIEW_HELPER) }
-    private val helpers = declarations.filter { roles[it] == DeclarationRole.PREVIEW_HELPER }.toSet()
+        .filter { roles[it] !in FOR_PREVIEWS }
+
+    /** What belongs to previews when nobody checks those. It has no place of its own, and only goes along with its region. */
+    private val ignored = declarations.filter { !checks.hasPreviews && roles[it] in FOR_PREVIEWS }.toSet()
+    private val helpers = declarations.filter { roles[it] == DeclarationRole.PREVIEW_HELPER }.toSet() - ignored
 
     /** The production functions in them have to leave, and the previews stay together. */
     private val previewRegions: Set<Region> = regions.roots.filter { isForPreviews(it) }.toSet()
@@ -172,7 +199,9 @@ private class FileLayout(
     private val order = FunctionOrder(
         functions,
         regions.without(previewRegions),
-        ignored = helpers,
+        ignored = helpers + ignored,
+        hasBandOrder = checks.hasFunctionOrder,
+        joinsOverloads = checks.hasOverloads,
         leadingRegion = mainBands.keys.firstOrNull()?.let { regions.pathTo(it).firstOrNull() },
         bandOf = ::bandOf,
     )
@@ -191,7 +220,8 @@ private class FileLayout(
         val freeBand = lowestFreeBand(displaced)
         val (inPreviews, blocks) = order.blocks.map { block ->
             val isFree = freeBand != null && block.band <= freeBand && operationsOf(block, displaced).all { isFreeComposable(it) }
-            val content = (block.functions + helpersOf(block, displaced)).sortedBy { declarations.indexOf(it) }
+            val along = helpersOf(block, displaced) + ignored.filter { block.region?.contains(it) == true }
+            val content = (block.functions + along).sortedBy { declarations.indexOf(it) }
             FileMember(sectionOf(block), content, block.region, block, displaced, isFree && block.band != FunctionBand.PRIVATE)
         }.partition { regions.pathTo(it.first).firstOrNull() in previewRegions }
         intruders = inPreviews
@@ -199,7 +229,7 @@ private class FileLayout(
         val members = (blocks + others).sortedBy { it.offset }
         val alone = helpers - members.flatMap { it.declarations }.toSet()
         arrangement = FileArrangement(members, alone.mapNotNull { helper -> helperMember(helper, freeBand) })
-        target = FileTarget(declarations, regions, order, members, arrangement, intruders)
+        target = FileTarget(declarations, regions, order, members, arrangement, intruders, checks)
         moves = arrangement.moves.filter { target.moves(it.member) }
         val reported = moves.flatMap { it.member.declarations } + displaced + target.separatedOverloads.flatMap { it.moving } +
             intruders.flatMap { it.declarations }
@@ -207,8 +237,10 @@ private class FileLayout(
     }
 
     fun problems(): List<FileProblem> =
-        regions.problems.map { FileProblem("region marker ${it.identity}", it.marker, file, it.messageIn(name)) } +
-            listOfNotNull(owner.misnamed?.let { misnamed(it) }) +
+        regions.problems.map {
+            FileProblem("region marker ${it.identity}", it.marker, file, it.messageIn(name, helpersNeedRegion = checks.hasFunctionOrder))
+        } +
+            listOfNotNull(owner.misnamed?.takeIf { checks.hasFileName }?.let { misnamed(it) }) +
             moves.map { position(it) } +
             order.regionProblems.filter { target.moves(it.functions) }.map { regionContent(it) } +
             intruders.filter { target.moves(it) }.map { intruder(it) } +
@@ -220,6 +252,7 @@ private class FileLayout(
      */
     private fun lowestFreeBand(displaced: Set<KtNamedFunction>): FunctionBand? {
         if (owner.main.isNotEmpty() || functions.none { it.isVisible() && isFreeComposable(it) }) return null
+        if (!checks.hasFunctionOrder) return FunctionBand.PRIVATE
         val others = order.blocks.filter { block -> operationsOf(block, displaced).any { !isFreeComposable(it) } }.map { it.band } +
             displaced.filter { !isFreeComposable(it) }.map { FunctionBand.of(it) }
         return others.minOrNull() ?: FunctionBand.PRIVATE
@@ -247,7 +280,7 @@ private class FileLayout(
     }
 
     private fun groupIn(region: Region, inside: List<KtDeclaration>, sections: Map<KtDeclaration, FileSection?>): FileMember? {
-        val section = inside.filter { it !in helpers }.map { sections[it] }.distinct().singleOrNull() ?: return null
+        val section = inside.filter { it !in helpers && it !in ignored }.map { sections[it] }.distinct().singleOrNull() ?: return null
         val fits = section == FileSection.PREVIEWS || inside.filter { it in helpers }.all { sectionOfHelper(it) == section }
         return if (fits) FileMember(section, inside.filterNot { it.runsAndPassesAnother(region) }, region) else null
     }
@@ -261,7 +294,7 @@ private class FileLayout(
 
     /** Whether most of [region] is previews, and one of them stands above production code. The region of the main declaration is none. */
     private fun isForPreviews(region: Region): Boolean {
-        val previews = declarations.filter { it in region && roles[it] == DeclarationRole.PREVIEW }
+        val previews = declarations.filter { it in region && it !in ignored && roles[it] == DeclarationRole.PREVIEW }
         val production = functions.filter { it in region }
         val first = previews.firstOrNull() ?: return false
         // Private functions at the start may be there by mistake, so they do not tell.
@@ -291,10 +324,11 @@ private class FileLayout(
     }
 
     private fun sectionOfHelper(helper: KtDeclaration): FileSection? =
-        if (helper is KtNamedFunction) FunctionBand.of(helper).toSection() else sectionOf(helper)
+        if (helper is KtNamedFunction) checks.sectionOf(FunctionBand.of(helper)) else sectionOf(helper)
 
     /** Null when nothing says where the declaration belongs. */
     private fun sectionOf(declaration: KtDeclaration): FileSection? = when {
+        declaration in ignored -> null
         roles[declaration] == DeclarationRole.PREVIEW -> FileSection.PREVIEWS
         declaration in owner.main -> FileSection.MAIN
         declaration !is KtClassOrObject || roles[declaration] == DeclarationRole.UNKNOWN -> null
@@ -309,7 +343,7 @@ private class FileLayout(
         val operations = block.functions.filter { FunctionBand.of(it) != FunctionBand.PRIVATE && it !in departing }
         val hasOnlyMain = operations.isNotEmpty() && operations.all { it in owner.main }
         val isMain = hasOnlyMain || mainBands.keys.firstOrNull() in block.functions
-        return if (isMain) FileSection.MAIN else block.band.toSection()
+        return if (isMain) FileSection.MAIN else checks.sectionOf(block.band)
     }
 
     private fun bandOf(function: KtNamedFunction): FunctionBand? =
@@ -361,7 +395,8 @@ private class FileLayout(
 
             RegionContentProblem.Kind.OTHER_BAND ->
                 "$function is in $region of $name, which holds ${contentOf(problem)}. " +
-                    "$REGION_WHY Fix: ${fixes.fixOf(problem.functions, leaving = problem.region)}."
+                    (if (checks.hasFunctionOrder) REGION_WHY else VISIBILITY_WHY) +
+                    " Fix: ${fixes.fixOf(problem.functions, leaving = problem.region)}."
         }
         return problem("region content", problem.function, message)
     }
@@ -401,8 +436,10 @@ private class FileLayout(
     private fun KtDeclaration.nameElement(): PsiElement = (this as? KtNamedDeclaration)?.nameIdentifier ?: this
 
     private companion object {
+        val FOR_PREVIEWS = setOf(DeclarationRole.PREVIEW, DeclarationRole.PREVIEW_HELPER)
         const val REGION_HINT = ", or put it below the function it helps and wrap both in `// region <Name>` and `// endregion`"
         const val REGION_WHY = "Why: a region counts as one block in the order of the file, so it can't hold two of its sections."
+        const val VISIBILITY_WHY = "Why: a region groups functions of one visibility with their private helpers."
         const val ORDER_WHY = "Why: a reader opens a file for its main declaration and reads down to the details, " +
             "so what stands out of this order hides what the file is for."
     }

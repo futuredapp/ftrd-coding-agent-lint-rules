@@ -1,8 +1,10 @@
 package app.futured.lint.detekt
 
 import app.futured.lint.detekt.layout.withoutClasspath
+import dev.detekt.test.TestConfig
 import org.assertj.core.api.Assertions.assertThat
 import org.jetbrains.kotlin.config.LanguageVersionSettingsImpl
+import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 import kotlin.random.Random
@@ -11,6 +13,7 @@ import kotlin.random.Random
  * Follows the printed fixes in random files, word for word, until the rule has no finding.
  * So a fix that leaves its own finding, empties a region or changes the order of the properties fails here.
  * A second test applies all fixes of one report at once, in several orders, before it runs the rule again.
+ * Both run with switches off too.
  */
 class FileFixTest {
 
@@ -39,9 +42,50 @@ class FileFixTest {
         assertThat(failures.take(SHOWN)).describedAs("${failures.size} of $FILES files").isEmpty()
     }
 
-    private fun applyAll(lines: List<String>, name: String, random: Random) {
+    @ParameterizedTest
+    @ValueSource(
+        strings = [
+            "checkFileName", "checkFunctionOrder", "checkOverloads", "checkPreviews",
+            "checkFunctionOrder checkOverloads", "checkFunctionOrder checkPreviews", "checkOverloads checkPreviews",
+            "checkFileName checkFunctionOrder checkOverloads checkPreviews",
+        ],
+    )
+    fun `the fixes are as good with switches off`(switches: String) {
+        val off = switches.split(" ")
+        val random = Random(switches.hashCode())
+        val failures = List(SWITCHED_FILES) {
+            val lines = randomFile(random)
+            val name = NAMES.random(random)
+            runCatching {
+                val messages = findings(FixedFile(lines, name), off).map { it.message }
+                assertThat(messages).noneMatch { message -> off.any { CATEGORIES.getValue(it).containsMatchIn(message) } }
+                applyAll(lines, name, random, off)
+                follow(FixedFile(lines, name), off)
+            }.exceptionOrNull()?.message
+        }.filterNotNull()
+
+        assertThat(failures.take(SHOWN)).describedAs("${failures.size} of $SWITCHED_FILES files").isEmpty()
+    }
+
+    @Test
+    fun `a switch adds no finding to a file that is right without it`() {
+        val random = Random(SEED)
+        val failures = List(SWITCHED_FILES) {
+            val file = FixedFile(randomFile(random), NAMES.random(random))
+            runCatching {
+                follow(file)
+                (SWITCHES.map { listOf(it) } + listOf(SWITCHES)).forEach { off ->
+                    assertThat(findings(file, off).map { it.message }).describedAs("$off off in ${file.name}.kt\n$file").isEmpty()
+                }
+            }.exceptionOrNull()?.message
+        }.filterNotNull()
+
+        assertThat(failures.take(SHOWN)).describedAs("${failures.size} of $SWITCHED_FILES files").isEmpty()
+    }
+
+    private fun applyAll(lines: List<String>, name: String, random: Random, off: List<String> = emptyList()) {
         val original = FixedFile(lines, name)
-        val report = findings(original)
+        val report = findings(original, off)
         val state = listOf("$name.kt", "$original", *report.map { it.message }.toTypedArray()).joinToString("\n")
         report.forEach { found ->
             val single = FixedFile(lines, name)
@@ -53,18 +97,18 @@ class FileFixTest {
             runCatching { file.applyAll(order) }.onFailure { throw AssertionError(state, it) }
             val after = "$state\nin the order ${order.map { it.signature }}\n$file"
             // A new name for the file is a new start, because then another declaration may be the main one.
-            if (file.name == name) assertThat(findings(file).map { it.message }).describedAs(after).isEmpty()
+            if (file.name == name) assertThat(findings(file, off).map { it.message }).describedAs(after).isEmpty()
             assertThat(file.declarations).describedAs(after).containsExactlyInAnyOrderElementsOf(original.declarations)
         }
     }
 
-    private fun follow(file: FixedFile) {
+    private fun follow(file: FixedFile, off: List<String> = emptyList()) {
         val before = file.declarations
         val classFindings = classFindings(file)
         var hadOne = false
         var rounds = 0
         while (true) {
-            val found = findings(file)
+            val found = findings(file, off)
             val state = listOf("after ${file.lastFix}", "$file", *found.map { it.message }.toTypedArray()).joinToString("\n")
             assertThat(found.map { it.message }).describedAs(state).noneMatch { "holds no declaration" in it }
             assertThat(found.map { it.signature }).describedAs(state).doesNotHaveDuplicates().doesNotContain(file.lastSignature)
@@ -79,10 +123,11 @@ class FileFixTest {
         assertThat(classFindings(file)).isEqualTo(classFindings)
     }
 
-    private fun findings(file: FixedFile): List<FoundInFile> = runCatching {
+    private fun findings(file: FixedFile, off: List<String>): List<FoundInFile> = runCatching {
         withoutClasspath("$HEADER\n$file") {
             it.virtualFile.rename(null, "${file.name}.kt")
-            FileDeclarationOrder().visitFile(it, LanguageVersionSettingsImpl.DEFAULT)
+            val switches = TestConfig(*off.map { key -> key to false }.toTypedArray())
+            FileDeclarationOrder(switches).visitFile(it, LanguageVersionSettingsImpl.DEFAULT)
         }.map { FoundInFile(it.entity.signature, it.message) }
     }.getOrElse { throw AssertionError("the rule failed in ${file.name}.kt\n$file\n${it.stackTraceToString().take(TRACE)}", it) }
 
@@ -151,6 +196,20 @@ class FileFixTest {
 
     private companion object {
         const val FILES = 60
+        const val SWITCHED_FILES = 12
+        const val SEED = 47
+
+        /** What only the messages of each switch say. */
+        val CATEGORIES = mapOf(
+            "checkFileName" to Regex("rename the file"),
+            "checkFunctionOrder" to Regex(
+                "(?:private|internal|public) functions?, stands (?:above|below) .*(?:private|internal|public) functions?, in" +
+                    "|holds (?:private|internal|public) .*its sections",
+            ),
+            "checkOverloads" to Regex("is separated from its overload|directly (?:above|below)"),
+            "checkPreviews" to Regex("^`[^`]+`, a preview|which holds previews|^The region [^,]+, a group of previews, "),
+        )
+        val SWITCHES = CATEGORIES.keys.toList()
         const val TRACE = 1_000
 
         /** Things has no declaration of its name, so there the types have to prove the main one, or nothing does. */

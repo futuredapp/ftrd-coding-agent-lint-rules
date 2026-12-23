@@ -99,6 +99,30 @@ class FileDeclarationOrderRunTest {
     }
 
     @Test
+    fun `reads each switch from the config`() {
+        file("src/main/kotlin/Preview.kt", "package androidx.compose.ui.tooling.preview\nannotation class Preview")
+        val code = """
+            import androidx.compose.ui.tooling.preview.Preview
+            class Search { fun find(args: Args) = Result(1) }
+            data class Args(val x: Int)
+            private fun help() = 1
+            fun load(x: Int) = x
+            @Preview fun APreview() = 1
+            fun other() = 1
+            fun load(x: String) = x
+            data class Result(val x: Int)
+        """
+        file("src/main/kotlin/Helpers.kt", code)
+        val switches = listOf("checkFileName", "checkFunctionOrder", "checkOverloads", "checkPreviews")
+        fun runWithout(keys: List<String>) =
+            run(overrides = "futured:\n  FileDeclarationOrder:\n" + keys.joinToString("\n") { "    $it: false" })
+
+        assertThat(run()).hasSize(5)
+        assertThat(switches.map { runWithout(listOf(it)).size }).containsOnly(4)
+        assertThat(runWithout(switches)).singleElement().matches { "move `Result` above `help()`" in it.message }
+    }
+
+    @Test
     fun `respects Suppress on the declaration and, for a marker, the file`() {
         file(
             "src/main/kotlin/A.kt",

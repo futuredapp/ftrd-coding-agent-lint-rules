@@ -24,6 +24,7 @@ internal class FileTarget(
     private val arrangement: FileArrangement,
     /** Production functions in a region of previews. They have to leave it. */
     intruders: List<FileMember>,
+    private val checks: FileChecks,
 ) {
     val tree = FileTree(declarations, regions)
 
@@ -99,7 +100,7 @@ internal class FileTarget(
 
     fun sectionOf(node: FileNode): FileSection? = node.declarations.firstNotNullOfOrNull { sections[it] }
 
-    private fun memberOf(function: KtNamedFunction, section: FileSection = FunctionBand.of(function).toSection()) =
+    private fun memberOf(function: KtNamedFunction, section: FileSection = checks.sectionOf(FunctionBand.of(function))) =
         FileMember(section, listOf(function), block = FunctionBlock(FunctionBand.of(function), region = null, listOf(function)))
 
     /** The members in the order of the tree. One that went into the region of another one is a part of that. */
@@ -274,9 +275,3 @@ internal class Placement(
     /** Whether it only makes room for another one. */
     val isStray: Boolean,
 )
-
-internal fun FunctionBand.toSection(): FileSection = when (this) {
-    FunctionBand.PUBLIC -> FileSection.PUBLIC
-    FunctionBand.INTERNAL_OR_PROTECTED -> FileSection.INTERNAL
-    FunctionBand.PRIVATE -> FileSection.PRIVATE
-}

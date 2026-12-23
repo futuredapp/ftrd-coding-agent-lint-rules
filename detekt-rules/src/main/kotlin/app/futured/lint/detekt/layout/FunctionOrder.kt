@@ -19,12 +19,16 @@ import org.jetbrains.kotlin.psi.KtNamedFunction
  * The same goes for a helper that a missing marker may have left outside its region.
  * [leadingRegion] is one that has to stay first, so no overload goes above it.
  * The [ignored] declarations may stand anywhere, so they separate nothing.
+ * Without [hasBandOrder] the bands may mix outside regions, so a function of any band separates overloads.
+ * Without [joinsOverloads] nothing has to move to its overloads. A less visible one may still stand next to a more visible one.
  */
 internal class FunctionOrder(
     functions: List<KtNamedFunction>,
     regions: Regions,
     private val leadingRegion: Region?,
     private val ignored: Set<KtDeclaration> = emptySet(),
+    private val hasBandOrder: Boolean = true,
+    private val joinsOverloads: Boolean = true,
     bandOf: (KtNamedFunction) -> FunctionBand?,
 ) {
     private val bands: Map<KtNamedFunction, FunctionBand?> = functions.associateWith(bandOf)
@@ -58,8 +62,8 @@ internal class FunctionOrder(
      * Pass the blocks that are in their place, so that one problem gives one finding.
      */
     fun separatedOverloads(blocks: Collection<FunctionBlock>): List<SeparatedOverload> =
-        blocks.groupBy { it.band }.values.flatMap { sameBand ->
-            runsOfOverloads(sameBand).groupBy { overloadKeys[it.first().function] }.filterKeys { it != null }.values.flatMap { runs ->
+        blocks.map { it.band }.distinct().filter { joinsOverloads }.flatMap { band ->
+            runsOfOverloads(blocks, band).groupBy { overloadKeys[it.first().function] }.filterKeys { it != null }.values.flatMap { runs ->
                 val home = homeOf(runs)
                 val homeIndex = runs.indexOf(home)
                 (runs - setOf(home)).map { run ->
@@ -72,8 +76,8 @@ internal class FunctionOrder(
 
     /** The place next to its overloads in [blocks] that [block] can go to, when [block] itself is out of place. */
     fun placeIn(blocks: Collection<FunctionBlock>, block: FunctionBlock): OverloadPlace? = overloadKeys[block.main]
-        ?.takeIf { block.region == null }
-        ?.let { key -> runsOfOverloads(blocks.filter { it.band == block.band }).filter { overloadKeys[it.first().function] == key } }
+        ?.takeIf { joinsOverloads && block.region == null }
+        ?.let { key -> runsOfOverloads(blocks, block.band).filter { overloadKeys[it.first().function] == key } }
         ?.takeIf { it.isNotEmpty() }
         ?.let { homeOf(it).placeFor(block.functions, goesBelow = true) }
 
@@ -110,15 +114,19 @@ internal class FunctionOrder(
         }
     }
 
-    /** The functions of the band of [blocks], in groups of overloads with no other function of the band between them. */
-    private fun runsOfOverloads(blocks: List<FunctionBlock>): List<List<Operation>> {
+    /**
+     * The functions of [band] that give their block that band, in groups of overloads with no other such function between them.
+     * When the bands have no order, those of the other bands separate them too.
+     */
+    private fun runsOfOverloads(blocks: Collection<FunctionBlock>, band: FunctionBand): List<List<Operation>> {
         val runs = mutableListOf<MutableList<Operation>>()
-        for (operation in blocks.flatMap { block -> block.functions.filter { bands[it] == block.band }.map { Operation(it, block) } }) {
+        val separating = blocks.filter { !hasBandOrder || it.band == band }
+        for (operation in separating.flatMap { block -> block.functions.filter { bands[it] == block.band }.map { Operation(it, block) } }) {
             val key = overloadKeys[operation.function]
             val run = runs.lastOrNull()?.takeIf { key != null && overloadKeys[it.last().function] == key }
             if (run == null) runs += mutableListOf(operation) else run += operation
         }
-        return runs
+        return runs.map { run -> run.filter { it.block.band == band } }.filter { it.isNotEmpty() }
     }
 
     /** The first group of overloads stays, but private helpers need a region, so a group that has them there wins over one outside. */
