@@ -13,6 +13,9 @@ internal object EditorconfigBlock {
     // Also matches the marker of older blocks, which the removed scripts/install.sh wrote.
     private const val BEGIN_PREFIX = "# >>> futured-lint"
 
+    const val PATH = ".editorconfig"
+    private val ROOT = Regex("""^\s*root\s*=""")
+
     /** Null when the project's `.editorconfig` has the team block unchanged, otherwise the reason. */
     fun problem(current: String?, team: String): String? = when {
         current == null -> "$PATH is missing"
@@ -42,9 +45,6 @@ internal object EditorconfigBlock {
         val end = begin?.let { (it + 1 until lines.size).firstOrNull { index -> lines[index] == END } }
         return if (begin != null && end != null) begin..end else null
     }
-
-    const val PATH = ".editorconfig"
-    private val ROOT = Regex("""^\s*root\s*=""")
 }
 
 /**
@@ -112,6 +112,10 @@ internal class SwiftlintConfig(
 internal object SwiftlintRunScript {
     const val MARKER = "# futured-lint: SwiftLint Run Script"
 
+    // iosApp/iosApp.xcodeproj/project.pbxproj is depth 3; allow one folder more.
+    private const val MAX_DEPTH = 4
+    private val SKIPPED_DIRS = setOf("build", "Pods", "Carthage", "DerivedData", "node_modules")
+
     /**
      * Null when one of the Xcode projects runs the script, otherwise the reason.
      * A repository without a committed Xcode project, such as one that XcodeGen or Tuist generates, passes:
@@ -130,8 +134,4 @@ internal object SwiftlintRunScript {
         .onEnter { it == root || (!it.name.startsWith(".") && it.name !in SKIPPED_DIRS) }
         .filter { it.name == "project.pbxproj" && it.parentFile.name.endsWith(".xcodeproj") }
         .toList()
-
-    // iosApp/iosApp.xcodeproj/project.pbxproj is depth 3; allow one folder more.
-    private const val MAX_DEPTH = 4
-    private val SKIPPED_DIRS = setOf("build", "Pods", "Carthage", "DerivedData", "node_modules")
 }

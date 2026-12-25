@@ -23,6 +23,10 @@ internal object LintGate {
     const val KONSIST_ARTIFACT = "konsist-rules"
 
     private const val README = "https://github.com/futuredapp/ftrd-coding-agent-lint-rules#3-konsist"
+    private const val ROOT = ":"
+    private const val DETEKT = "detekt"
+    private const val KTLINT = "ktlintCheck"
+    private const val TEST = "test"
 
     /**
      * The problems of one build, empty when there is none.
@@ -105,9 +109,4 @@ internal object LintGate {
             else -> this == ":$exclusion"
         }
     }
-
-    private const val ROOT = ":"
-    private const val DETEKT = "detekt"
-    private const val KTLINT = "ktlintCheck"
-    private const val TEST = "test"
 }

@@ -1,5 +1,14 @@
 futured:
   active: true
+  # The interfaces that make a class a use case with one entry point, by fully qualified name. `*.` stands for the project's package.
+  # Every rule that knows use cases by their type reads this list. `UseCaseShape` matches simple names and has its own.
+  useCaseContracts:
+    - 'app.futured.arkitekt.crusecases.UseCase'
+    - 'app.futured.arkitekt.crusecases.FlowUseCase'
+    - '*.core.usecase.UseCase'
+    - '*.core.usecase.OutcomeUseCase'
+    - '*.core.usecase.FlowUseCase'
+    - '*.core.usecase.OutcomeFlowUseCase'
   UseCaseShape:
     active: true
     useCaseTypes:
@@ -49,3 +58,44 @@ futured:
     # Test source sets by their folder under src, so a package named `test` and a flavor such as `testflight` are checked.
     # And generated code and the copy-paste screen scaffold of the KMP template.
     excludes: ['**/src/{test,tests,*Test,*Tests}/**', '**/src/{test,*Test}[A-Z]*/**', '**/build/generated/**', '**/_template/**', '**/_Template*']
+  ClassMemberOrder:
+    active: true
+    # Each switch turns one part of the order off. The rule then ignores that part and moves nothing because of it.
+    # Properties, `init` blocks and secondary constructors stand at the top, with nothing else between them.
+    # Each property or `init` block below a function is one finding. An extension property that only computes may stand anywhere.
+    checkInitialization: true
+    # Public functions, the regions of interfaces, internal and protected functions, private functions.
+    checkFunctionOrder: true
+    # Nested types, then the companion object, at the end.
+    checkTypePlacement: true
+    # Overloads stand together.
+    checkOverloads: true
+    # `execute`, or `build` in Arkitekt, is the first function of a use case.
+    checkUseCaseEntryPoint: true
+    # The test source sets, then generated code and the copy-paste scaffolds of the KMP template.
+    # A source set is the folder in `src`, such as `iosSimulatorArm64Test`, `testFixtures` or `androidTestDebug`.
+    # So a production package named `test` is checked, and so is a flavor such as `testflight`.
+    excludes: ['**/src/{test,tests,*Test,*Tests}/**', '**/src/{test,*Test}[A-Z]*/**', '**/build/generated/**', '**/_template/**']
+  InterfaceImplementationRegion:
+    active: true
+    # The same as in ClassMemberOrder, so that the layout rules agree.
+    excludes: ['**/src/{test,tests,*Test,*Tests}/**', '**/src/{test,*Test}[A-Z]*/**', '**/build/generated/**', '**/_template/**']
+    # Each interface with an override has a region. With false, one without a region is fine, and existing regions are still checked.
+    requireRegions: true
+    # The functions in the region of an interface follow the order of that interface.
+    checkFunctionOrder: true
+    # The regions of the interfaces follow the order of the class header.
+    checkRegionOrder: true
+  FileDeclarationOrder:
+    active: true
+    # Each switch turns one part of the rule off. The order of the types and the rules of regions are always on.
+    # The file has the name of its main declaration.
+    checkFileName: true
+    # Top-level functions go public, internal, private.
+    checkFunctionOrder: true
+    # Overloads stand together.
+    checkOverloads: true
+    # Previews, their providers and what only previews use come last.
+    checkPreviews: true
+    # The same as in ClassMemberOrder, so the layout rules agree on the code they check.
+    excludes: ['**/src/{test,tests,*Test,*Tests}/**', '**/src/{test,*Test}[A-Z]*/**', '**/build/generated/**', '**/_template/**']

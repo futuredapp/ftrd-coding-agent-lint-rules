@@ -493,11 +493,55 @@ futured:
     allowedComplexity: 12
 ```
 
+`FileDeclarationOrder` asks to rename a file when another type in it is the main one.
+A project whose Swift code calls the functions of such a file can leave that file out until the Swift callers change.
+The list replaces the team's list, so copy that one first:
+
+```yaml
+futured:
+  FileDeclarationOrder:
+    excludes:
+      - '**/src/{test,tests,*Test,*Tests}/**'
+      - '**/src/{test,*Test}[A-Z]*/**'
+      - '**/build/generated/**'
+      - '**/_template/**'
+      - '**/PlatformHelpers.kt' # reason: Swift calls PlatformHelpersKt
+```
+
 - Delete an old override of `complexity` › `CyclomaticComplexMethod`, or move its limit here.
   With `active: true` it switches detekt's rule back on, and both rules report the same function.
 - A `@Suppress("CyclomaticComplexMethod")` in the code works on the new rule too.
 - A baseline entry for `CyclomaticComplexMethod` does not, because a baseline uses the rule's own name.
   Regenerate the baseline when you update, see [Update to a new version](#update-to-a-new-version).
+
+`ClassMemberOrder` knows a use case by its interface, matched by fully qualified name, and wants its `execute` or `build` to be the first function.
+The names are in `useCaseContracts`, directly under `futured`, because every rule that needs them reads the same list.
+It covers Arkitekt and the `core.usecase` package of the KMP template. `*.` at the start stands for the project's package.
+A project with its own contract repeats the list, because it replaces the team's:
+
+```yaml
+futured:
+  useCaseContracts:
+    - '*.core.usecase.UseCase'
+    - '*.core.usecase.OutcomeUseCase'
+    - '*.core.usecase.FlowUseCase'
+    - '*.core.usecase.OutcomeFlowUseCase'
+    # reason: the sync module has its own contract
+    - 'com.example.sync.SyncUseCase'
+```
+
+A simple name such as `UseCase`, or `*.UseCase`, fails detekt, because it also fits unrelated types.
+
+`InterfaceImplementationRegion` reads the same list: a class whose only interface is one of these contracts needs no region for it.
+Every other class puts the functions of each interface into a region with its name, see [the rule](docs/rules.md#interfaceimplementationregion).
+A project can leave out a folder. The list replaces the team's, so it repeats those items:
+
+```yaml
+futured:
+  InterfaceImplementationRegion:
+    # reason: the legacy screens get their regions when we rewrite them
+    excludes: ['**/src/{test,tests,*Test,*Tests}/**', '**/src/{test,*Test}[A-Z]*/**', '**/build/generated/**', '**/_template/**', '**/legacy/**']
+```
 
 ### Konsist
 
