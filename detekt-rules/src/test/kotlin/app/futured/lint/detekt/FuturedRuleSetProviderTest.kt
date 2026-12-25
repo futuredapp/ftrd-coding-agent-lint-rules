@@ -1,5 +1,6 @@
 package app.futured.lint.detekt
 
+import app.futured.lint.detekt.layout.UseCaseContracts
 import dev.detekt.api.Config
 import dev.detekt.api.RuleName
 import dev.detekt.api.RuleSetProvider
@@ -21,8 +22,13 @@ class FuturedRuleSetProviderTest {
     fun `switches every rule on`() {
         assertThat(config.valueOrNull<Boolean>("active")).isTrue()
         assertThat(ruleSet.rules.keys.map { it.value })
-            .containsExactlyInAnyOrder("UseCaseShape", "SuppressWithReason", "ReturnCount", "DecisionComplexMethod")
+            .containsExactlyInAnyOrder("UseCaseShape", "SuppressWithReason", "ReturnCount", "DecisionComplexMethod", "ClassMemberOrder")
         assertThat(ruleSet.rules.keys).allMatch { config.subConfig(it.value).valueOrNull<Boolean>("active") == true }
+    }
+
+    @Test
+    fun `sets the same use case contracts as the code`() {
+        assertThat(config.valueOrNull<List<String>>(UseCaseContracts.KEY)).isEqualTo(UseCaseContracts.DEFAULT)
     }
 
     @Test
