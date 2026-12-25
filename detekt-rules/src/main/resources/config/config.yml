@@ -58,6 +58,16 @@ futured:
     # A source set is the folder in `src`, such as `iosSimulatorArm64Test`, `testFixtures` or `androidTestDebug`.
     # So a production package named `test` is checked, and so is a flavor such as `testflight`.
     excludes: ['**/src/{test,tests,*Test,*Tests}/**', '**/src/{test,*Test}[A-Z]*/**', '**/build/generated/**', '**/_template/**']
+  InterfaceImplementationRegion:
+    active: true
+    # The same as in ClassMemberOrder, so that the layout rules agree.
+    excludes: ['**/src/{test,tests,*Test,*Tests}/**', '**/src/{test,*Test}[A-Z]*/**', '**/build/generated/**', '**/_template/**']
+    # Each interface with an override has a region. With false, one without a region is fine, and existing regions are still checked.
+    requireRegions: true
+    # The functions in the region of an interface follow the order of that interface.
+    checkFunctionOrder: true
+    # The regions of the interfaces follow the order of the class header.
+    checkRegionOrder: true
   FileDeclarationOrder:
     active: true
     # Each switch turns one part of the rule off. The order of the types and the rules of regions are always on.

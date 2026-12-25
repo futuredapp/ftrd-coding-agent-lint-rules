@@ -28,6 +28,7 @@ class FuturedRuleSetProviderTest {
                 "ReturnCount",
                 "DecisionComplexMethod",
                 "ClassMemberOrder",
+                "InterfaceImplementationRegion",
                 "FileDeclarationOrder",
             )
         assertThat(ruleSet.rules.keys).allMatch { config.subConfig(it.value).valueOrNull<Boolean>("active") == true }
@@ -43,6 +44,15 @@ class FuturedRuleSetProviderTest {
     @Test
     fun `sets the same use case contracts as the code`() {
         assertThat(config.valueOrNull<List<String>>(UseCaseContracts.KEY)).isEqualTo(UseCaseContracts.DEFAULT)
+    }
+
+    @Test
+    fun `the layout rules check the same files`() {
+        val excludes = listOf("ClassMemberOrder", "InterfaceImplementationRegion")
+            .map { config.subConfig(it).valueOrNull<List<String>>(Config.EXCLUDES_KEY) }
+
+        assertThat(excludes.first()).isNotEmpty()
+        assertThat(excludes.distinct()).hasSize(1)
     }
 
     @Test

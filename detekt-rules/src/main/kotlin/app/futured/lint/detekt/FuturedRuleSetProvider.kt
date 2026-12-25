@@ -20,6 +20,7 @@ class FuturedRuleSetProvider : RuleSetProvider {
             ::ReturnCount,
             ::DecisionComplexMethod,
             ::ClassMemberOrder,
+            ::InterfaceImplementationRegion,
             ::FileDeclarationOrder,
         ),
     )

@@ -317,7 +317,7 @@ class PrintedFixTest {
 }
 
 /** A finding at [line] of a class body. */
-private class Found(
+internal class Found(
     val signature: String,
     val message: String,
     val line: Int,
@@ -375,15 +375,17 @@ private class RandomClass(
 }
 
 /** A class body that does what a fix says, in the words of the fix. */
-private class FixedClass(
-    private val code: List<String>,
-    val kind: String = "class",
-    val supertypes: String = " : Actions, Other",
+internal class FixedClass(
+    private val source: FixedSource,
 ) {
-    private val lines = code.map { Line(it) }.toMutableList()
+    val kind: String get() = source.kind
+    val supertypes: String get() = source.supertypes
 
-    /** What the fixes of the report have moved so far. */
-    private val moved = mutableSetOf<Line>()
+    private val lines = source.lines
+    private val moved = source.moved
+
+    constructor(code: List<String>, kind: String = "class", supertypes: String = " : Actions, Other") :
+        this(FixedSource(code, kind, supertypes))
 
     /** The members that any fix has moved. */
     val allMoved = mutableSetOf<String>()
@@ -398,9 +400,9 @@ private class FixedClass(
 
     override fun toString() = lines.joinToString("\n") { it.text }
 
-    fun copy() = FixedClass(code, kind, supertypes)
+    fun copy() = FixedClass(source.copy())
 
-    fun withoutExtensionGetters() = FixedClass(code.filterNot { it.isExtensionGetter() }, kind, supertypes)
+    fun withoutExtensionGetters() = FixedClass(source.copy { !it.isExtensionGetter() })
 
     fun apply(found: Found) = apply(listOf(found))
 
@@ -410,7 +412,17 @@ private class FixedClass(
         lastFix = all.joinToString("\n") { fixOf(it) } + ", in\n$this\n"
         moved.clear()
         // Every name means what it does before the fixes, so all of them are read first.
-        all.map { read(fixOf(it), lines[it.line]) }.forEach { it() }
+        all.map { read(it) }.forEach { it() }
+    }
+
+    /** Reads the fix of one finding, and returns what applies it. */
+    fun read(found: Found): () -> Unit =
+        if (fixOf(found).startsWith("delete both markers")) readEmptyRegion(found) else read(fixOf(found), lines[found.line])
+
+    /** The finding is at one of the two markers. */
+    private fun readEmptyRegion(found: Found): () -> Unit {
+        val region = regions().single { lines[found.line] in listOf(it.start, it.end) }
+        return { lines -= setOf(region.start, region.end) }
     }
 
     /** The first way to fix it, without explanations. */
@@ -434,22 +446,45 @@ private class FixedClass(
             } else {
                 readMoving(what, leaves) to readPlace(place)
             }
+            val isDone = readIsDone(place, leaves)
             steps += {
                 val whatMoves = moving().filter { !isMakingRoom || it in linesOf(checkNotNull(leaves)) }
-                if (whatMoves.isNotEmpty()) {
-                    lines -= whatMoves.toSet()
-                    lines.addAll(putting(), whatMoves)
-                    moved += whatMoves
-                    allMoved += whatMoves.map { it.text }
-                }
+                if (whatMoves.isNotEmpty() && !isDone(whatMoves)) put(whatMoves, putting)
             }
-            source = TARGET.matchEntire(place)?.groupValues?.get(2)?.let { namesIn(it).first() }?.takeIf { it.matches(REGION) }
-                ?.let { regionNamed(it) } ?: leaves
+            source = targetRegionOf(place) ?: leaves
         }
         return {
             steps.forEach { it() }
             emptied.filter { region -> region.start in lines && linesOf(region).all { it.text.startsWith("//") } }
                 .forEach { lines -= setOf(it.start, it.end) }
+        }
+    }
+
+    /** The region that a [place] is next to. */
+    private fun targetRegionOf(place: String): Markers? =
+        TARGET.matchEntire(place)?.groupValues?.get(2)?.let { namesIn(it).first() }?.takeIf { it.matches(REGION) }?.let { regionNamed(it) }
+
+    /** The [place] is found after the lines are gone from their old one. */
+    private fun put(whatMoves: List<Line>, place: () -> Int) {
+        lines -= whatMoves.toSet()
+        lines.addAll(place(), whatMoves)
+        moved += whatMoves
+        allMoved += whatMoves.map { it.text }
+    }
+
+    /**
+     * Returns whether another fix has moved something already, so that it stands below or above what this [place] names.
+     * What has to [leave][from] a region must be outside it too, because it can have moved together with that region.
+     */
+    private fun readIsDone(place: String, from: Markers?): (List<Line>) -> Boolean {
+        val (side, name) = LOOSE.matchEntire(place)?.destructured ?: return { false }
+        val edge = edgeOf(name, side)
+        return { what ->
+            val stillInside = from?.let { linesOf(it) }.orEmpty()
+            what.all {
+                it in moved && it !in stillInside &&
+                    if (side == "below") lines.indexOf(it) > lines.indexOf(edge) else lines.indexOf(it) < lines.indexOf(edge)
+            }
         }
     }
 
@@ -501,7 +536,7 @@ private class FixedClass(
                 }
             }
         }
-        return { parts.flatMap { it() } }
+        return { parts.flatMap { it() }.distinct() }
     }
 
     private fun readRegion(region: Markers, without: List<String>): () -> List<Line> {
@@ -621,16 +656,6 @@ private class FixedClass(
         }
     }
 
-    /** Compared by identity, because two markers can have the same text. */
-    private class Line(
-        val text: String,
-    )
-
-    private class Markers(
-        val start: Line,
-        val end: Line,
-    )
-
     private companion object {
         const val INIT = "init { }"
         val REGION = Regex("^the (?:$LEVEL)?region .*")
@@ -652,6 +677,7 @@ private class FixedClass(
             "(.+?)(?: out of ($REGION_NAME|that region),?)? " +
                 "((?:to the (?:top|end) of the class, )?(?:directly )?(?:above|below) .+|(?:to the top|to the end|up to|up,) .+)",
         )
+        val LOOSE = Regex("(above|below) ($REGION_NAME|$MEMBER)")
         val TARGET = Regex(
             "(?:to the (?:top|end) of the class, )?(?:directly )?(above|below) ($LIST)" +
                 "(?:, (?:after|before) ($OTHERS), which also goe?s? there)?",
