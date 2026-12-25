@@ -478,6 +478,21 @@ futured:
     allowedComplexity: 12
 ```
 
+`FileDeclarationOrder` asks to rename a file when another type in it is the main one.
+A project whose Swift code calls the functions of such a file can leave that file out until the Swift callers change.
+The list replaces the team's list, so copy that one first:
+
+```yaml
+futured:
+  FileDeclarationOrder:
+    excludes:
+      - '**/src/{test,tests,*Test,*Tests}/**'
+      - '**/src/{test,*Test}[A-Z]*/**'
+      - '**/build/generated/**'
+      - '**/_template/**'
+      - '**/PlatformHelpers.kt' # reason: Swift calls PlatformHelpersKt
+```
+
 - Delete an old override of `complexity` › `CyclomaticComplexMethod`, or move its limit here.
   With `active: true` it switches detekt's rule back on, and both rules report the same function.
 - A `@Suppress("CyclomaticComplexMethod")` in the code works on the new rule too.

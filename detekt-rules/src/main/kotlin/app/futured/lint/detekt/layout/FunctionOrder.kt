@@ -17,10 +17,18 @@ import org.jetbrains.kotlin.psi.KtNamedFunction
  * [bandOf] returns null for a function that this order must not judge, such as an override with an unknown owner.
  * A region with only such functions and helpers gets no block, because nobody knows what the helpers belong to.
  * The same goes for a helper that a missing marker may have left outside its region.
+ * [leadingRegion] is one that has to stay first, so no overload goes above it.
+ * The [ignored] declarations may stand anywhere, so they separate nothing.
+ * Without [hasBandOrder] the bands may mix outside regions, so a function of any band separates overloads.
+ * Without [joinsOverloads] nothing has to move to its overloads. A less visible one may still stand next to a more visible one.
  */
 internal class FunctionOrder(
     functions: List<KtNamedFunction>,
     regions: Regions,
+    private val leadingRegion: Region?,
+    private val ignored: Set<KtDeclaration> = emptySet(),
+    private val hasBandOrder: Boolean = true,
+    private val joinsOverloads: Boolean = true,
     bandOf: (KtNamedFunction) -> FunctionBand?,
 ) {
     private val bands: Map<KtNamedFunction, FunctionBand?> = functions.associateWith(bandOf)
@@ -44,6 +52,9 @@ internal class FunctionOrder(
         regionProblems = regionBlocks.flatMap { contentProblems(checkNotNull(it.region), it.functions, bands::get) }
     }
 
+    constructor(functions: List<KtNamedFunction>, regions: Regions, bandOf: (KtNamedFunction) -> FunctionBand?) :
+        this(functions, regions, leadingRegion = null, bandOf = bandOf)
+
     /**
      * The overloads in [blocks] that another function of their band separates, in one region, across its boundary or outside regions.
      * A private helper of a public region is not among them, because it may stay next to its operation.
@@ -51,8 +62,8 @@ internal class FunctionOrder(
      * Pass the blocks that are in their place, so that one problem gives one finding.
      */
     fun separatedOverloads(blocks: Collection<FunctionBlock>): List<SeparatedOverload> =
-        blocks.groupBy { it.band }.values.flatMap { sameBand ->
-            runsOfOverloads(sameBand).groupBy { overloadKeys[it.first().function] }.filterKeys { it != null }.values.flatMap { runs ->
+        blocks.map { it.band }.distinct().filter { joinsOverloads }.flatMap { band ->
+            runsOfOverloads(blocks, band).groupBy { overloadKeys[it.first().function] }.filterKeys { it != null }.values.flatMap { runs ->
                 val home = homeOf(runs)
                 val homeIndex = runs.indexOf(home)
                 (runs - setOf(home)).map { run ->
@@ -65,8 +76,8 @@ internal class FunctionOrder(
 
     /** The place next to its overloads in [blocks] that [block] can go to, when [block] itself is out of place. */
     fun placeIn(blocks: Collection<FunctionBlock>, block: FunctionBlock): OverloadPlace? = overloadKeys[block.main]
-        ?.takeIf { block.region == null }
-        ?.let { key -> runsOfOverloads(blocks.filter { it.band == block.band }).filter { overloadKeys[it.first().function] == key } }
+        ?.takeIf { joinsOverloads && block.region == null }
+        ?.let { key -> runsOfOverloads(blocks, block.band).filter { overloadKeys[it.first().function] == key } }
         ?.takeIf { it.isNotEmpty() }
         ?.let { homeOf(it).placeFor(block.functions, goesBelow = true) }
 
@@ -89,7 +100,7 @@ internal class FunctionOrder(
         for (function in functions.filter { bands[it] != null }) {
             val run = runs.lastOrNull()
                 ?.takeIf { overloadKeys[function] != null && overloadKeys[it.last()] == overloadKeys[function] }
-                ?.takeIf { regions.areAdjacent(it.last(), function) }
+                ?.takeIf { regions.areAdjacent(it.last(), function, ignored) }
             if (run == null) runs += mutableListOf(function) else run += function
         }
         return runs.flatMap { run ->
@@ -103,15 +114,19 @@ internal class FunctionOrder(
         }
     }
 
-    /** The functions of the band of [blocks], in groups of overloads with no other function of the band between them. */
-    private fun runsOfOverloads(blocks: List<FunctionBlock>): List<List<Operation>> {
+    /**
+     * The functions of [band] that give their block that band, in groups of overloads with no other such function between them.
+     * When the bands have no order, those of the other bands separate them too.
+     */
+    private fun runsOfOverloads(blocks: Collection<FunctionBlock>, band: FunctionBand): List<List<Operation>> {
         val runs = mutableListOf<MutableList<Operation>>()
-        for (operation in blocks.flatMap { block -> block.functions.filter { bands[it] == block.band }.map { Operation(it, block) } }) {
+        val separating = blocks.filter { !hasBandOrder || it.band == band }
+        for (operation in separating.flatMap { block -> block.functions.filter { bands[it] == block.band }.map { Operation(it, block) } }) {
             val key = overloadKeys[operation.function]
             val run = runs.lastOrNull()?.takeIf { key != null && overloadKeys[it.last().function] == key }
             if (run == null) runs += mutableListOf(operation) else run += operation
         }
-        return runs
+        return runs.map { run -> run.filter { it.block.band == band } }.filter { it.isNotEmpty() }
     }
 
     /** The first group of overloads stays, but private helpers need a region, so a group that has them there wins over one outside. */
@@ -152,15 +167,16 @@ internal class FunctionOrder(
         /**
          * Whether functions can go beyond the lower or upper end of its region with no other function of its band between them and it.
          * Not above a region that starts with a property or a constructor, because functions stand below those.
+         * Nor above the [leadingRegion].
          */
         fun isAtEdge(isLower: Boolean): Boolean {
             val sameBand = block.functions.filter { bands[it] == block.band }
-            return if (isLower) sameBand.last() == function else sameBand.first() == function && startsWithFunction()
+            return if (isLower) sameBand.last() == function else sameBand.first() == function && mayFollowFunctions()
         }
 
         fun withHelpers(): List<KtNamedFunction> = listOf(function) + if (isInRegion) helpers else block.functions - function
 
-        private fun startsWithFunction() =
+        private fun mayFollowFunctions() = (block.region == null || block.region != leadingRegion) &&
             function.parent.children.firstOrNull { it is KtDeclaration && block.region?.contains(it) == true } is KtNamedFunction
     }
 }

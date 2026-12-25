@@ -45,6 +45,8 @@ internal class Regions(
     val problems: List<RegionProblem>,
     private val unknownExtents: List<TextRange>,
     private val isNoSeparator: (KtDeclaration) -> Boolean = { false },
+    /** Regions that do not count as such any more, see [without]. Nothing is adjacent across their border. */
+    private val dissolved: Set<Region> = emptySet(),
 ) {
     /** The regions around [declaration], from the outermost to the innermost one. Empty outside every region. */
     fun pathTo(declaration: KtDeclaration): List<Region> =
@@ -66,12 +68,17 @@ internal class Regions(
         return emptied(roots)
     }
 
+    /** The same without some outermost regions, whose declarations then count as standing outside. */
+    fun without(regions: Set<Region>): Regions = Regions(roots - regions, problems, unknownExtents, isNoSeparator, dissolved + regions)
+
     /**
      * Whether [other] is the next declaration after [declaration], with no region between them, not even an empty one.
-     * What [isNoSeparator] holds for does not count.
+     * The [ignored] ones, and those that [isNoSeparator] holds for, do not count.
      */
-    fun areAdjacent(declaration: KtDeclaration, other: KtDeclaration): Boolean =
-        declaration.siblings(forward = true, withItself = false).firstOrNull { it is KtDeclaration && !isNoSeparator(it) } == other &&
+    fun areAdjacent(declaration: KtDeclaration, other: KtDeclaration, ignored: Set<KtDeclaration> = emptySet()): Boolean =
+        declaration.siblings(forward = true, withItself = false)
+            .firstOrNull { it is KtDeclaration && it !in ignored && !isNoSeparator(it) } == other &&
+            dissolved.none { (declaration in it) != (other in it) } &&
             roots.none { it.start.startOffset in declaration.startOffsetSkippingComments..other.startOffsetSkippingComments }
 
     /** Whether another region has the same name as [region], so that the name alone does not tell them apart. */

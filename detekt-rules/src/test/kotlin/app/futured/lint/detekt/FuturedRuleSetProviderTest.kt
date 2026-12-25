@@ -29,8 +29,16 @@ class FuturedRuleSetProviderTest {
                 "DecisionComplexMethod",
                 "ClassMemberOrder",
                 "InterfaceImplementationRegion",
+                "FileDeclarationOrder",
             )
         assertThat(ruleSet.rules.keys).allMatch { config.subConfig(it.value).valueOrNull<Boolean>("active") == true }
+    }
+
+    @Test
+    fun `the layout rules skip the same files`() {
+        val excludes = listOf("ClassMemberOrder", "FileDeclarationOrder").map { config.subConfig(it).valueOrNull<List<String>>("excludes") }
+
+        assertThat(excludes.distinct()).singleElement().isNotNull()
     }
 
     @Test

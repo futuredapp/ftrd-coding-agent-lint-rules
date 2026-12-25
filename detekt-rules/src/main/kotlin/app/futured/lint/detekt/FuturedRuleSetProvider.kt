@@ -21,6 +21,7 @@ class FuturedRuleSetProvider : RuleSetProvider {
             ::DecisionComplexMethod,
             ::ClassMemberOrder,
             ::InterfaceImplementationRegion,
+            ::FileDeclarationOrder,
         ),
     )
 }
