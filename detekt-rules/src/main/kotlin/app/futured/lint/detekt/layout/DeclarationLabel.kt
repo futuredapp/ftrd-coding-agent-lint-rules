@@ -1,5 +1,6 @@
 package app.futured.lint.detekt.layout
 
+import org.jetbrains.kotlin.psi.KtCallableDeclaration
 import org.jetbrains.kotlin.psi.KtClassInitializer
 import org.jetbrains.kotlin.psi.KtDeclaration
 import org.jetbrains.kotlin.psi.KtFunction
@@ -25,7 +26,7 @@ internal val KtDeclaration.label: String
     }
 
 /** The name with its receiver as the code writes it, `String.trim`. To compare two functions use [overloadKey]. */
-internal val KtNamedFunction.callableName: String
+internal val KtCallableDeclaration.callableName: String
     get() = listOfNotNull(receiverTypeReference?.text?.singleSpaced(), name).joinToString(".")
 
 private val KtFunction.parameterTypes: String

@@ -23,7 +23,8 @@ import org.jetbrains.kotlin.psi.psiUtil.startOffsetSkippingComments
  * Of some nobody knows the owner. Only [interfaceOverrides] are sure to belong in the region of an interface,
  * so a fix speaks of those only.
  *
- * The members that are [ignored], because the check of their section is off, have no place, but a region that holds one is not empty.
+ * The members that are [ignored], because the check of their section is off or they are extension getters, have no place,
+ * but a region that holds one is not empty.
  */
 internal class MemberPlan(
     private val moves: ClassMoves,
@@ -38,9 +39,6 @@ internal class MemberPlan(
     private val entryPoint: KtNamedFunction?,
 ) {
     private val arrangement = moves.arrangement
-
-    /** The properties and constructors that move up, if any. */
-    val raised = RaisedInitialization(moves)
 
     /** The functions that leave a region because it holds those of another section. */
     private val outsiders: List<KtNamedFunction> =
@@ -60,8 +58,8 @@ internal class MemberPlan(
     private val travellerOrder: TravellerOrder
 
     init {
-        val inPlace = raised.inPlace()
-        val moving = moves.all.map { it.member }.filter { it !in inPlace }
+        val inPlace = arrangement.inPlace
+        val moving = moves.all.map { it.member }
         movingRegions = moving.mapNotNull { it.region }
 
         val joining = moving.mapNotNull { joinedPlaceOf(it) }
@@ -72,7 +70,7 @@ internal class MemberPlan(
             if (member.region == null) member.main !in leavingFunctions else member.stayingFunctions.any { it !in leavingFunctions }
         }
         val displaced = inPlace - staying.toSet()
-        anchors = Anchors(moves, regions, raised, staying, displaced, movingRegions, outsiders, unplaced, ignored, overloads)
+        anchors = Anchors(moves, regions, staying, displaced, movingRegions, outsiders, unplaced, ignored, overloads)
         travellerOrder = TravellerOrder(arrangement, staying, overloads)
 
         val members = moving.map { member ->
@@ -104,10 +102,10 @@ internal class MemberPlan(
     }
 
     /** The [ignored] members that never move, not even with the region around them, because that could change the initialization. */
-    val stayingBehind: List<KtDeclaration> = ignored.filterNot { it is KtClassOrObject }
+    val stayingBehind: List<KtDeclaration> = ignored.filterNot { it is KtClassOrObject || it.isExtensionGetter() }
 
     /** The private helpers that go below another function of their region, with that function. */
-    val helpers: Map<KtNamedFunction, KtNamedFunction> =
+    private val helpers: Map<KtNamedFunction, KtNamedFunction> =
         content.filter { it.kind == RegionContentProblem.Kind.STARTS_WITH_HELPER }.flatMap { problem ->
             problem.functions.map { it to operationIn(problem) }
         }.toMap()
@@ -124,7 +122,7 @@ internal class MemberPlan(
             .flatMap { problem -> problem.functions.map { it to problem.anchor } }
         val leftBehind = arrangement.members.filter { member -> member.region == null && movingRegions.any { member.first in it } }
             .map { it.first to null } + stayingBehind.filter { declaration -> movingRegions.any { declaration in it } }.map { it to null }
-        val departures = (leftBehind + helpers + joining + moving + raised.all().map { it to null }).toMap()
+        val departures = (leftBehind + helpers + joining + moving + arrangement.late.map { it.first to null }).toMap()
         val declarations = arrangement.members.flatMap { it.declarations } + unplaced + ignored
 
         /** What goes next to something in the same region leaves with it, or stays with it. */
@@ -140,7 +138,7 @@ internal class MemberPlan(
         }
     }
 
-    /** Where [member] goes. Null when it stays, because its functions move inside it or the properties move instead. */
+    /** Where [member] goes. Null when it stays. */
     fun placeOf(member: Member): MemberPlace? = movers.find { it.first == member.first && it.region == member.region }?.let { placeOf(it) }
 
     /** Where a [function] goes that leaves its region or its overloads. */
@@ -161,19 +159,13 @@ internal class MemberPlan(
             traveller.section,
             between,
             if (anchor.target == null) others - between.toSet() else emptyList(),
-            isDirect = anchor.closeness != 0 || others.any { !it.isMakingRoom || it.first !in leaving } ||
-                moves.all.any { it.isInRegion && anchor.target in listOf(it.anchor.first, moves.regionsToPass(it).firstOrNull()) },
+            isDirect = anchor.closeness != 0 || others.any { !it.isMakingRoom || it.first !in leaving },
             isLast = if (anchor.isAbove) others.none { group.indexOf(it) < index } else others.none { group.indexOf(it) > index },
             leaving,
             anchors.beyondAnchor(anchor, traveller),
             passes(traveller),
         )
     }
-
-    /** What goes directly above [region]. The properties in the region have to leave it then, because they belong above all of that. */
-    fun goingAbove(region: Region): List<Traveller> =
-        travellers.filter { it.anchor.target == region && it.anchor.isAbove && it.section > Section.INITIALIZATION }
-            .let { group -> group.sortedWith(travellerOrder.orderOf(group, isAbove = true)) }
 
     /** The function that the helpers at the start of a region go below. It is still there after all fixes, if possible. */
     fun operationIn(problem: RegionContentProblem): KtNamedFunction {
@@ -184,23 +176,9 @@ internal class MemberPlan(
         } ?: problem.anchor
     }
 
-    /** What goes directly below [target], the last property of a region or a smaller region around it, above its functions. */
-    fun goingBelow(target: Any, section: Section): List<Traveller> =
-        travellers.filter { it.anchor.target == target && !it.anchor.isAbove && it.section < section }.sortedBy { it.offset }
-
     /** The [functions] that join their overloads, with the helpers above them that have to follow them. */
     fun withHelpers(functions: List<KtNamedFunction>): List<KtNamedFunction> =
         functions + helpers.filter { (helper, operation) -> operation in functions && helper !in functions }.keys
-
-    /** The overloads that join [function], when they are not in its place yet. */
-    fun joiningTo(function: KtNamedFunction): List<KtNamedFunction> =
-        separated.filter { it.overload == function }.flatMap { it.moving - it.place.leaving.toSet() } +
-            moves.all.filter { joinedPlaceOf(it.member)?.overload == function }.flatMap { it.member.functions }
-
-    /** The problem that says where [function] goes to join its overloads. */
-    fun separationOf(function: KtNamedFunction): SeparatedOverload? = separated.find { function in it.moving }
-
-    fun isOutsider(function: KtNamedFunction) = function in outsiders
 
     /** The overloads that [member] has to join, when all of them are out of place. */
     fun joiningOf(member: Member): SeparatedOverload? =
@@ -215,6 +193,9 @@ internal class MemberPlan(
         val place = moves.overloadPlaceOf(member) ?: return null
         return separationOf(place.overload)?.takeIf { place.leaving.isEmpty() }?.place ?: place
     }
+
+    /** The problem that says where [function] goes to join its overloads. */
+    private fun separationOf(function: KtNamedFunction): SeparatedOverload? = separated.find { function in it.moving }
 
     /** The place next to overloads that a [function] can go to when it leaves its region. */
     private fun overloadPlaceOutside(function: KtNamedFunction): OverloadPlace? =
