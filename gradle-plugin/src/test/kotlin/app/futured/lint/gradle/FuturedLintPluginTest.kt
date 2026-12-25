@@ -71,7 +71,7 @@ class FuturedLintPluginTest {
 
     @Test
     fun `the project override file changes the team config`() {
-        writeProject(source = USE_CASE_SOURCE)
+        writeProject(source = USE_CASE_SOURCE, sourcePath = "src/main/kotlin/UseCase.kt")
         write(
             "config/lint-overrides.yml",
             """
@@ -410,6 +410,7 @@ class FuturedLintPluginTest {
      */
     private fun writeProject(
         source: String,
+        sourcePath: String = MAIN_SOURCE,
         pluginsBefore: String = "",
         konsistModule: Boolean = true,
         konsistVersion: String = version,
@@ -464,7 +465,7 @@ class FuturedLintPluginTest {
         }.orEmpty()
         write("build.gradle.kts", plugins + lintCheck)
         write(".editorconfig", EditorconfigBlock.sync(null, File(teamEditorconfig).readText()).trimEnd())
-        write(MAIN_SOURCE, source)
+        write(sourcePath, source)
     }
 
     /** One more `if` than the default limit of 14 allows, because the function itself counts as one. */

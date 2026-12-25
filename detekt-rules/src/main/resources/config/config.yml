@@ -58,3 +58,16 @@ futured:
     # A source set is the folder in `src`, such as `iosSimulatorArm64Test`, `testFixtures` or `androidTestDebug`.
     # So a production package named `test` is checked, and so is a flavor such as `testflight`.
     excludes: ['**/src/{test,tests,*Test,*Tests}/**', '**/src/{test,*Test}[A-Z]*/**', '**/build/generated/**', '**/_template/**']
+  FileDeclarationOrder:
+    active: true
+    # Each switch turns one part of the rule off. The order of the types and the rules of regions are always on.
+    # The file has the name of its main declaration.
+    checkFileName: true
+    # Top-level functions go public, internal, private.
+    checkFunctionOrder: true
+    # Overloads stand together.
+    checkOverloads: true
+    # Previews, their providers and what only previews use come last.
+    checkPreviews: true
+    # The same as in ClassMemberOrder, so the layout rules agree on the code they check.
+    excludes: ['**/src/{test,tests,*Test,*Tests}/**', '**/src/{test,*Test}[A-Z]*/**', '**/build/generated/**', '**/_template/**']
