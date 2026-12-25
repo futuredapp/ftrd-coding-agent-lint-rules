@@ -7,28 +7,45 @@ import org.jetbrains.kotlin.psi.KtDeclaration
 import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.jetbrains.kotlin.psi.psiUtil.startOffsetSkippingComments
 
-/** The members of a class by whether they stay. Those that [splitInitialization] stand above the last property or `init` block. */
+/**
+ * The members of a class by whether they stay. The [late] properties and `init` blocks move up to the [early] ones, all in their order.
+ * That never changes what the class does, because they pass functions, constructors and types only.
+ * So for all other members they count as being at the top already, and nothing else moves because of them.
+ */
 internal class Arrangement(
     val members: List<Member>,
 ) {
+    /** The properties and `init` blocks below a function or a secondary constructor that belongs below them. */
+    val late: List<Member>
+
+    /** The enum entries, properties and `init` blocks that stand above all of those. */
+    val early: List<Member>
+
+    /** The nested types above the last one of [early]. */
     val splitInitialization: List<Member>
 
     /** The members that a region [misplaces][Member.misplaces], each with that region. */
     val betweenFunctions: Map<Member, Member>
+
+    /** What stays, in the order it has once the [late] ones have moved. */
     val inPlace: List<Member>
 
     /** Those of [inPlace] that stand at the start of a region with functions. The region is the one to go next to, not they. */
     val constructorsInRegions: List<Member>
 
     init {
-        val lastInitialization = members.lastOrNull { it.section == Section.INITIALIZATION }
-        // Properties and init blocks stay, so everything else above the last one has to move.
-        val (splitting, rest) = members
-            .partition { it.section > Section.INITIALIZATION && lastInitialization != null && it.isBefore(lastInitialization) }
+        val firstFunction = members.find { it.section in Section.CONSTRUCTORS..Section.PRIVATE }
+        val (state, others) = members.partition { it.section <= Section.INITIALIZATION }
+        val (below, above) = state.partition {
+            it.section == Section.INITIALIZATION && firstFunction != null && firstFunction.isBefore(it)
+        }
+        late = below
+        early = above
+        val lastInitialization = early.lastOrNull { it.section == Section.INITIALIZATION }
+        // Properties and init blocks stay, so a type above the last one has to move.
+        val (splitting, rest) = others.partition { lastInitialization != null && it.isBefore(lastInitialization) }
         splitInitialization = splitting
-        betweenFunctions = rest.filter { it.section > Section.INITIALIZATION }
-            .mapNotNull { member -> members.find { it.misplaces(member) }?.let { member to it } }
-            .toMap()
+        betweenFunctions = rest.mapNotNull { member -> members.find { it.misplaces(member) }?.let { member to it } }.toMap()
         val free = rest - betweenFunctions.keys
         // A constructor at the start of a region moves alone, so nothing has to make room for it.
         val inRegions = free.filter {
@@ -39,10 +56,14 @@ internal class Arrangement(
         constructorsInRegions = inRegions.filter { constructor ->
             ordered.none { it.section > Section.CONSTRUCTORS && it.isBefore(constructor) }
         }
-        inPlace = (ordered + constructorsInRegions).sortedBy { it.offset }
+        inPlace = early + late + (ordered + constructorsInRegions).sortedBy { it.offset }
     }
 
     val outOfPlace: List<Member> get() = members - inPlace.toSet()
+
+    /** Whether [type], one of [splitInitialization], has no finding any more once the properties below it have moved up instead. */
+    fun isSolvedByRaising(type: Member): Boolean = members.none { it.section in Section.CONSTRUCTORS..Section.PRIVATE } &&
+        type in inOrder(splitInitialization.filterNot { it.isBefore(type) }) { it.section.ordinal }
 }
 
 /**
@@ -83,13 +104,7 @@ internal data class Move(
     /** The region that has the member between its functions, see [Arrangement.betweenFunctions]. */
     val around: Member?,
     val isSplitting: Boolean,
-) {
-    val direction = if (isDown) "below" else "above"
-
-    /** Whether the region that has to move holds the anchor, a property. Then its functions above the anchor move inside the region. */
-    val isInRegion = member.region != null && anchor.first in member.region
-    val functionsAbove = member.functions.filter { it.startOffsetSkippingComments < anchor.offset }
-}
+)
 
 internal enum class Section(
     val noun: String?,

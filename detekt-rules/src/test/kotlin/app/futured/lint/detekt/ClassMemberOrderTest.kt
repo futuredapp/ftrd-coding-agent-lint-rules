@@ -98,7 +98,7 @@ class ClassMemberOrderTest {
         }
 
         @Test
-        fun `reports the one function that splits the initialization, with the move that keeps its order`() {
+        fun `reports the init block that a function cuts off, with the move that keeps its order`() {
             val code = """
                 class Feed {
                     private val items = mutableListOf<String>()
@@ -109,14 +109,14 @@ class ClassMemberOrderTest {
             """
 
             assertThat(messages(code)).containsExactly(
-                "`refresh()` splits the initialization of `Feed`. " +
+                "The `init` block stands below `refresh()`, a public function, in `Feed`. " +
                     "Why: properties and `init` blocks run from top to bottom, so a reader must see them together. " +
-                    "Fix: move `refresh()` below the final `init` block, and keep the properties and `init` blocks in their order.",
+                    "Fix: move the `init` block up to the other properties, which keeps the order of the initialization.",
             )
         }
 
         @Test
-        fun `reports the functions and never a property or an init block, however many there are`() {
+        fun `reports the late property and never the functions, however many there are`() {
             val code = """
                 class Feed {
                     val a = 1
@@ -127,12 +127,12 @@ class ClassMemberOrderTest {
             """
 
             val messages = messages(code)
-            assertThat(messages.map { it.substringBefore(" splits") }).containsExactly("`one()`", "`two()`")
-            assertThat(messages).allMatch { it.contains("move `late` up to the other properties") }
+            assertThat(messages).singleElement().asString().startsWith("`late`, a property, stands below `two()`, a public function,")
+                .contains("move `late` up to the other properties")
         }
 
         @Test
-        fun `offers to move a few late properties together`() {
+        fun `moves a late property together with the late ones above it`() {
             val code = """
                 class Feed {
                     companion object {
@@ -145,13 +145,10 @@ class ClassMemberOrderTest {
                 }
             """
 
-            assertThat(messages(code)).hasSize(3).allMatch {
-                "in the companion object of `Feed`" in it &&
-                    it.endsWith(
-                        "Or move the 2 properties and `init` blocks from `LATE` on, in their order, to the top of the class, " +
-                            "which keeps the order of the initialization.",
-                    )
-            }
+            assertThat(messages(code)).hasSize(2).allMatch { "in the companion object of `Feed`" in it }.last().asString().endsWith(
+                "Fix: move the 2 properties and `init` blocks from `LATE` to `LATER`, in their order, to the top of the class, " +
+                    "which keeps the order of the initialization.",
+            )
         }
 
         @Test
@@ -228,10 +225,10 @@ class ClassMemberOrderTest {
             """
 
             assertThat(findings(code).map { it.entity.signature }).containsExactlyInAnyOrder(
-                "Screen\$position act()",
+                "Screen\$position state",
                 "Registry\$position help()",
                 "Registry.Nested\$position help()",
-                "Host.Companion\$position create()",
+                "Host.Companion\$position LIMIT",
             )
         }
 
@@ -363,7 +360,7 @@ class ClassMemberOrderTest {
 
             assertThat(findings("class A {\n$whole\n}").map { it.entity.signature }).containsExactlyInAnyOrder(
                 "A\$position companion object",
-                "A\$position region All load()",
+                "A\$position b",
                 "A\$region content sync()",
             )
         }
@@ -477,7 +474,7 @@ class ClassMemberOrderTest {
         }
 
         @Test
-        fun `names a move that works when the last property or init block is in the region`() {
+        fun `moves a late property or init block out of its region`() {
             assertFixes(
                 """
                 // region Search
@@ -485,10 +482,10 @@ class ClassMemberOrderTest {
                 init { refresh() }
                 // endregion
                 """,
-                "move `refresh()` below the final `init` block",
+                "move the `init` block to the top of the class, which keeps the order of the initialization",
                 """
-                // region Search
                 init { refresh() }
+                // region Search
                 fun refresh() = Unit
                 // endregion
                 """,
@@ -502,10 +499,10 @@ class ClassMemberOrderTest {
                 fun two() = Unit
                 // endregion
                 """,
-                "move `one()` and `help()` below `a`",
+                "move `a` to the top of the class, which keeps the order of the initialization",
                 """
-                // region Search
                 val a = 1
+                // region Search
                 fun one() = help()
                 private fun help() = Unit
                 fun two() = Unit
@@ -524,13 +521,29 @@ class ClassMemberOrderTest {
                 // endregion
                 val b = 1
                 """,
-                "move the region `Search` without `a` below `b`, " +
-                    "and keep the properties and `init` blocks in their order",
+                "move `b` up to the other properties, which keeps the order of the initialization",
                 """
+                // region Search
                 val a = 1
                 val b = 1
-                // region Search
                 fun find() = Unit
+                // endregion
+                """,
+            )
+            assertFixes(
+                """
+                // region Search
+                val a = 1
+                private fun find() = Unit
+                // endregion
+                fun load() = Unit
+                """,
+                "move the region `Search` without `a` below `load()`",
+                """
+                val a = 1
+                fun load() = Unit
+                // region Search
+                private fun find() = Unit
                 // endregion
                 """,
             )
@@ -699,11 +712,10 @@ class ClassMemberOrderTest {
                 val a = 1
                 // endregion
                 """,
-                "move `load()` below the region `State`",
+                "move `a` to the top of the class, which keeps the order of the initialization, " +
+                    "and delete the region `State`, which is then empty",
                 """
-                // region State
                 val a = 1
-                // endregion
                 fun load() = Unit
                 """,
             )
@@ -868,15 +880,21 @@ class ClassMemberOrderTest {
         }
 
         @Test
-        fun `a private overload next to its public one is still out of place above an init block`() {
-            assertMoves(
+        fun `a private overload next to its public one is out of place with a type between them, but not with an init block`() {
+            assertFixes(
                 """
                     val page = 1
                     private fun load(id: Int) = id
                     init { load() }
                     fun load() = load(1)
                 """,
-                "`load(Int)` -> below `load()`, and keep the properties and `init` blocks in their order",
+                "move the `init` block up to the other properties, which keeps the order of the initialization",
+                """
+                    val page = 1
+                    init { load() }
+                    private fun load(id: Int) = id
+                    fun load() = load(1)
+                """,
             )
             assertMoves(
                 """
@@ -913,13 +931,18 @@ class ClassMemberOrderTest {
                     private fun load(id: Int) = id
                     val y = 1
                 """,
-                "move `load()` and `load(Int)` below `y`, and keep the properties and `init` blocks in their order",
+                "move `y` up to the other properties, which keeps the order of the initialization",
                 """
                     val x = 1
                     val y = 1
                     fun load() = load(1)
                     private fun load(id: Int) = id
                 """,
+            )
+            assertFixes(
+                "fun load() = load(1)\nprivate fun load(id: Int) = id\nconstructor(text: String)",
+                "move `load()` and `load(Int)` below the secondary constructor",
+                "constructor(text: String)\nfun load() = load(1)\nprivate fun load(id: Int) = id",
             )
             assertFixes(
                 "class Args\nfun load() = load(1)\nprivate fun load(id: Int) = id",
@@ -1132,9 +1155,9 @@ class ClassMemberOrderTest {
                 fun save() = 1
                 fun load(id: Int) = id
                 // endregion
-                val x = 1
+                constructor(text: String)
                 """,
-                "the region `Work` -> below `x`",
+                "the region `Work` -> below the secondary constructor",
                 "`load(Int)` directly -> below `load()`",
             )
         }
@@ -1176,8 +1199,8 @@ class ClassMemberOrderTest {
                 }
             """
 
-            assertThat(untyped(code).single().message).contains("`load(Int)` splits the initialization of `Store`")
-                .endsWith("Fix: move `load(Int)` below `last`, and keep the properties and `init` blocks in their order.")
+            assertThat(untyped(code).single().message).startsWith("`last`, a property, stands below `load(Int)`, a private function,")
+                .endsWith("Fix: move `last` up to the other properties, which keeps the order of the initialization.")
         }
 
         @Test
@@ -1380,7 +1403,7 @@ class ClassMemberOrderTest {
         }
 
         @Test
-        fun `a region inside a region moves below the last property as a whole`() {
+        fun `a late property below a region inside a region goes above both`() {
             assertFixes(
                 before = """
                     // region Save
@@ -1391,38 +1414,10 @@ class ClassMemberOrderTest {
                     val x = 1
                     // endregion
                 """,
-                fix = "move `save()` and the region `Actions` below `x`",
+                fix = "move `x` to the top of the class, which keeps the order of the initialization",
                 after = """
-                    // region Save
                     val x = 1
-                    internal fun save() = 1
-                    // region Actions
-                    override fun onClick() = Unit
-                    // endregion
-                    // endregion
-                """,
-                header = "interface Actions { fun onClick() }\nclass A : Actions",
-            )
-        }
-
-        @Test
-        fun `a region inside a region leaves its properties behind when it moves below the last one`() {
-            assertFixes(
-                before = """
                     // region Save
-                    internal fun save() = 1
-                    // region Actions
-                    val x = 1
-                    override fun onClick() = Unit
-                    // endregion
-                    val y = 1
-                    // endregion
-                """,
-                fix = "move `save()` and the region `Actions` (without `x`) below `y`",
-                after = """
-                    // region Save
-                    val x = 1
-                    val y = 1
                     internal fun save() = 1
                     // region Actions
                     override fun onClick() = Unit
@@ -1434,7 +1429,39 @@ class ClassMemberOrderTest {
         }
 
         @Test
-        fun `a move below the last property keeps the order of functions and regions`() {
+        fun `late properties in a region and in one inside it all go above both`() {
+            assertAllFixes(
+                before = """
+                    // region Save
+                    internal fun save() = 1
+                    // region Actions
+                    val x = 1
+                    override fun onClick() = Unit
+                    // endregion
+                    val y = 1
+                    // endregion
+                """,
+                fixes = listOf(
+                    "move `x` to the top of the class, which keeps the order of the initialization",
+                    "move the 2 properties and `init` blocks from `x` to `y`, in their order, to the top of the class, " +
+                        "which keeps the order of the initialization",
+                ),
+                after = """
+                    val x = 1
+                    val y = 1
+                    // region Save
+                    internal fun save() = 1
+                    // region Actions
+                    override fun onClick() = Unit
+                    // endregion
+                    // endregion
+                """,
+                header = "interface Actions { fun onClick() }\nclass A : Actions",
+            )
+        }
+
+        @Test
+        fun `a late property goes next to the first one, also in a region inside a region`() {
             assertFixes(
                 before = """
                     // region Work
@@ -1445,10 +1472,10 @@ class ClassMemberOrderTest {
                     val x = 1
                     // endregion
                 """,
-                fix = "move the region `Save` and `help()` below `x`",
+                fix = "move `x` to the top of the class, which keeps the order of the initialization",
                 after = """
-                    // region Work
                     val x = 1
+                    // region Work
                     // region Save
                     fun save() = help()
                     // endregion
@@ -1467,13 +1494,12 @@ class ClassMemberOrderTest {
                     val y = 1
                     // endregion
                 """,
-                fix = "move the region `Save` (without `x`) and `help()` below `y`, " +
-                    "and keep the properties and `init` blocks in their order",
+                fix = "move `y` up to the other properties, which keeps the order of the initialization",
                 after = """
                     // region Work
+                    // region Save
                     val x = 1
                     val y = 1
-                    // region Save
                     fun save() = help()
                     // endregion
                     private fun help() = 1
@@ -1530,8 +1556,8 @@ class ClassMemberOrderTest {
         }
 
         @Test
-        fun `takes the constructor along when the property has to move`() {
-            assertFixes(
+        fun `gives the constructor below a function a finding of its own, next to the late property`() {
+            assertAllFixes(
                 before = """
                     fun load() = 1
                     // region Work
@@ -1540,8 +1566,10 @@ class ClassMemberOrderTest {
                     internal fun save() = 1
                     // endregion
                 """,
-                fix = "move `x` to the top of the class, which keeps the order of the initialization, " +
-                    "and the secondary constructor directly below `x`",
+                fixes = listOf(
+                    "move `x` to the top of the class, which keeps the order of the initialization",
+                    "move the secondary constructor above `load()`",
+                ),
                 after = """
                     val x = 1
                     constructor() : this(1)
@@ -1555,8 +1583,8 @@ class ClassMemberOrderTest {
         }
 
         @Test
-        fun `sends a function past a region that starts with a constructor`() {
-            assertFixes(
+        fun `moves the constructor at the start of a region above the function before that region`() {
+            assertAllFixes(
                 before = """
                     fun load() = 1
                     val x = 1
@@ -1565,14 +1593,17 @@ class ClassMemberOrderTest {
                     fun save() = 1
                     // endregion
                 """,
-                fix = "move `load()` below the region `Work`",
+                fixes = listOf(
+                    "move `x` to the top of the class, which keeps the order of the initialization",
+                    "move the secondary constructor above `load()`",
+                ),
                 after = """
                     val x = 1
-                    // region Work
                     constructor() : this(1)
+                    fun load() = 1
+                    // region Work
                     fun save() = 1
                     // endregion
-                    fun load() = 1
                 """,
                 header = "class A(id: Int)",
             )
@@ -1636,8 +1667,7 @@ class ClassMemberOrderTest {
                 }
             """
 
-            assertThat(moves(code)).singleElement().asString()
-                .startsWith("`load()` -> below the region `Work` that starts with `y`")
+            assertThat(messages(code)).hasSize(2).allMatch { "delete the region `Work` that starts with `y`" in it }
         }
 
         @Test
@@ -1654,8 +1684,8 @@ class ClassMemberOrderTest {
                 }
             """
 
-            assertThat(moves(code)).singleElement().asString()
-                .startsWith("`load()` -> below the region `Work` that starts with the final `init` block")
+            assertThat(messages(code)).singleElement().asString()
+                .contains("delete the region `Work` that starts with the final `init` block")
         }
 
         @Test
@@ -1694,36 +1724,36 @@ class ClassMemberOrderTest {
 
         @Test
         fun `names no order for extensions of different receivers but one for overloads`() {
+            val helpers = List(4) { "private fun help$it() = 1" }.joinToString("\n")
             val body = """
+                $helpers
                 fun String.map(id: Int) = id
                 fun Int.map(id: Long) = id
                 fun String.map(id: Boolean) = id
-                val state = 1
             """
 
-            assertThat(messages("class A {\n${body.trimIndent()}\n}").map { it.substringAfter("Fix: ").substringBefore(". Or") }.distinct())
-                .containsExactlyInAnyOrder(
-                    "move `String.map(Int)` directly below `state`",
-                    "move `Int.map(Long)` directly below `state`, after `String.map(Int)` and `String.map(Boolean)`, which also go there",
-                    "move `String.map(Boolean)` directly below `state`, after `String.map(Int)`, which also goes there",
-                    "move `String.map(Boolean)` directly below `state`, after `String.map(Int)`, which also goes there.",
-                )
+            assertThat(messages("class A {\n$body\n}").map { it.substringAfter("Fix: ") }).containsExactly(
+                "move `String.map(Int)` directly above `help0()`, before `String.map(Boolean)`, which also goes there.",
+                "move `Int.map(Long)` directly above `help0()`, before `String.map(Int)` and `String.map(Boolean)`, which also go there.",
+                "move `String.map(Boolean)` directly above `help0()`.",
+                "move `String.map(Boolean)` directly above `help0()`.",
+            )
         }
 
         @Test
         fun `counts no private overload among the public functions`() {
-            val body = """
+            val helpers = List(6) { "private fun help$it() = 1" }.joinToString("\n")
+            val functions = """
                 fun load() = 1
                 fun save() = 1
                 fun find() = 1
                 fun sync() = 1
                 private fun sync(id: Int) = id
-                class Args
-                val state = 1
             """
 
-            assertThat(fixes(body).last()).startsWith(
-                "move `Args` directly below `state`, after `sync(Int)`, `load()`, `save()` and `find()`, which also go there.",
+            assertThat(fixes("$helpers\n$functions\nconstructor(id: Int)").last()).isEqualTo(
+                "move the secondary constructor directly above `help0()`, " +
+                    "before `load()`, `save()`, `find()` and `sync()`, which also go there.",
             )
         }
 
@@ -1750,12 +1780,12 @@ class ClassMemberOrderTest {
                 }
             """
             assertThat(messages(late)).allMatch {
-                it.endsWith("Or move `state` up, directly below the enum entries, which keeps the order of the initialization.")
+                it.endsWith("Fix: move `state` up, directly below the enum entries, which keeps the order of the initialization.")
             }
         }
 
         @Test
-        fun `sends a function out of its region when nothing marks the end of the class`() {
+        fun `sends a function out of its region when the region moves too`() {
             val body = """
                 constructor(id: Int) : this()
                 // region Work
@@ -1768,13 +1798,13 @@ class ClassMemberOrderTest {
 
             assertThat(messages("class A() {\n${body.trimIndent()}\n}").map { it.substringAfter("Fix: ") })
                 .contains(
-                    "move `help()` out of the region `Work`, to the end of the class, after the region `Work`, which also goes there, " +
-                        "or into a region of its own.",
+                    "move `help()` out of the region `Work`, directly below `constructor(String)`, " +
+                        "after the region `Work`, which also goes there, or into a region of its own.",
                 )
         }
 
         @Test
-        fun `offers to move the properties only when that solves the finding on its own`() {
+        fun `moves the property and not the functions, next to a type that has to go to the end`() {
             val body = """
                 companion object { const val LIMIT = 1 }
                 val first = 1
@@ -1787,8 +1817,8 @@ class ClassMemberOrderTest {
             val all = fixes(body)
 
             assertThat(all.first()).startsWith("move the companion object ").doesNotContain("Or move")
-            val secondWay = "Or move `second` up to the other properties, which keeps the order of the initialization."
-            assertThat(all.drop(1)).hasSize(3).allMatch { it.endsWith(secondWay) }
+            assertThat(all.drop(1))
+                .containsExactly("move `second` up to the other properties, which keeps the order of the initialization.")
         }
 
         @Test
@@ -1843,19 +1873,16 @@ class ClassMemberOrderTest {
 
         @Test
         fun `counts the functions in a long list`() {
-            val body = """
-                private fun help() = 1
-                class Args
+            val helpers = List(7) { "private fun help$it() = 1" }.joinToString("\n")
+            val functions = """
                 fun load() = 1
                 fun save() = 1
                 fun find() = 1
                 fun sync() = 1
-                val state = 1
             """
 
-            assertThat(fixes(body)).contains(
-                "move `help()` directly below `state`, after the 4 public functions, which also go there.",
-                "move `Args` directly below `state`, after the 4 public functions and `help()`, which also go there.",
+            assertThat(fixes("$helpers\n$functions\nconstructor(id: Int)").last()).isEqualTo(
+                "move the secondary constructor directly above `help0()`, before the 4 public functions, which also go there.",
             )
         }
 
@@ -1865,13 +1892,14 @@ class ClassMemberOrderTest {
 
             listOf("private val second get() = help()", "private lateinit var second: String").forEach { late ->
                 assertThat(messages(klass(body(late)))).singleElement().asString()
-                    .startsWith("`help()`, a private function, stands above `second`, a property, in `A`.")
+                    .startsWith("`second`, a property, stands below `help()`, a private function, in `A`.")
                     .doesNotContain(
                         "initialization",
-                    ).doesNotContain("run from top to bottom").endsWith("Fix: move `help()` below `second`.")
+                    ).doesNotContain("run from top to bottom").endsWith("Fix: move `second` up to the other properties.")
             }
             listOf("private val second = help()", "private val second by lazy { help() }", "init { help() }").forEach { late ->
-                assertThat(messages(klass(body(late)))).singleElement().asString().startsWith("`help()` splits the initialization of `A`.")
+                assertThat(messages(klass(body(late)))).singleElement().asString()
+                    .contains("run from top to bottom").endsWith("up to the other properties, which keeps the order of the initialization.")
             }
         }
 
@@ -1929,8 +1957,8 @@ class ClassMemberOrderTest {
             """
 
             assertThat(messages(code, useCase).map { it.substringAfter("Fix: ").substringBefore(". Or") }).containsExactly(
-                "move `help()` directly below `id`, after `execute()`, which also goes there.",
-                "move `execute()` directly below `id`.",
+                "move `id` to the top of the class, which keeps the order of the initialization.",
+                "move `execute()` above `help()`.",
             )
         }
 
@@ -1981,8 +2009,8 @@ class ClassMemberOrderTest {
                 val b = 1
                 }
             """
-            assertThat(moves(split, useCase))
-                .containsExactly("`execute()` -> below `b`, and keep the properties and `init` blocks in their order")
+            assertThat(messages(split, useCase)).singleElement().asString()
+                .startsWith("`b`, a property, stands below `execute()`, a public function,")
         }
 
         @Test
@@ -2043,7 +2071,7 @@ class ClassMemberOrderTest {
                 }
             """
 
-            assertThat(untyped(code).map { it.entity.signature }).containsExactly("A\$position load()", "A\$position help()")
+            assertThat(untyped(code).map { it.entity.signature }).containsExactly("A\$position b", "A\$position help()")
         }
 
         @Test
@@ -2223,8 +2251,12 @@ class ClassMemberOrderTest {
     }
 
     /** The body [before] has one finding with this [fix], and [after] is what the fix leads to. */
-    private fun assertFixes(before: String, fix: String, after: String, header: String = "class A") {
-        assertThat(messages("$header {\n${before.trimIndent()}\n}")).singleElement().asString().endsWith("Fix: $fix.")
+    private fun assertFixes(before: String, fix: String, after: String, header: String = "class A") =
+        assertAllFixes(before, listOf(fix), after, header)
+
+    private fun assertAllFixes(before: String, fixes: List<String>, after: String, header: String = "class A") {
+        val found = messages("$header {\n${before.trimIndent()}\n}")
+        assertThat(found.map { it.substringAfter("Fix: ") }).containsExactlyElementsOf(fixes.map { "$it." })
         assertThat(messages("$header {\n${after.trimIndent()}\n}")).isEmpty()
     }
 

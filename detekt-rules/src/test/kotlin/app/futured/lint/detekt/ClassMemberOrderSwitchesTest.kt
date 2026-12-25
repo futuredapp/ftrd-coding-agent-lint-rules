@@ -140,8 +140,8 @@ class ClassMemberOrderSwitchesTest {
             }
         """
         assertThat(messages(between, "checkFunctionOrder")).containsExactly(
-            "`help()`, a private function, stands above `a`, a property, in `A`. $WITHOUT_FUNCTION_ORDER " +
-                "Fix: move `help()` below `a`.",
+            "`a`, a property, stands below `help()`, a private function, in `A`. $WITHOUT_FUNCTION_ORDER " +
+                "Fix: move `a` to the top of the class, which keeps the order of the initialization.",
             "`Args`, a nested type, stands above `load()`, a public function, in `A`. $WITHOUT_FUNCTION_ORDER " +
                 "Fix: move `Args` below `load()`.",
         )

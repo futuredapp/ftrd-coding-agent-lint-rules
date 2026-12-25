@@ -44,6 +44,7 @@ futured:
     active: true
     # Each switch turns one part of the order off. The rule then ignores that part and moves nothing because of it.
     # Properties, `init` blocks and secondary constructors stand at the top, with nothing else between them.
+    # Each property or `init` block below a function is one finding. An extension property that only computes may stand anywhere.
     checkInitialization: true
     # Public functions, the regions of interfaces, internal and protected functions, private functions.
     checkFunctionOrder: true

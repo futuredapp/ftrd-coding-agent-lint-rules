@@ -12,6 +12,7 @@ import app.futured.lint.detekt.layout.Regions
 import app.futured.lint.detekt.layout.SeparatedOverload
 import app.futured.lint.detekt.layout.SingleInterfaceUseCase
 import app.futured.lint.detekt.layout.UseCaseContracts
+import app.futured.lint.detekt.layout.callableName
 import app.futured.lint.detekt.layout.contentProblems
 import app.futured.lint.detekt.layout.label
 import app.futured.lint.detekt.layout.parseRegions
@@ -38,6 +39,7 @@ import org.jetbrains.kotlin.psi.KtProperty
 import org.jetbrains.kotlin.psi.KtSecondaryConstructor
 import org.jetbrains.kotlin.psi.psiUtil.containingClassOrObject
 import org.jetbrains.kotlin.psi.psiUtil.parentsWithSelf
+import org.jetbrains.kotlin.psi.psiUtil.startOffsetSkippingComments
 
 /**
  * The members of a class, interface or named object stand in this order, and empty sections are skipped:
@@ -60,8 +62,14 @@ import org.jetbrains.kotlin.psi.psiUtil.parentsWithSelf
  * The rule also reports malformed markers in a class body, and overloads of one section that do not stand together.
  * Overloads of another visibility each belong to the section of their visibility, so it compares those only when they follow each other.
  *
- * Properties and `init` blocks never have to move, because moving one across another can change what the class does.
- * When a function stands between them, the function moves.
+ * A property or `init` block below a function or a secondary constructor is late. The finding is at that property,
+ * and the functions above it get none because of it. The fix moves it up, together with the late ones above it.
+ * So their order never changes, and neither does what the class does, because they pass only functions, constructors and types.
+ * A nested type above a property is the one that moves.
+ *
+ * An extension property that only computes, such as `val State.isActive get() = this is State.Saving`, stores nothing
+ * and works like a function. It may stand anywhere, in a region too, and separates no overloads.
+ * One with a delegate, and a computed property without a receiver, belong with the other properties.
  *
  * An override that only a superclass declares belongs to the functions of its visibility.
  * An override from an interface belongs in the region of that interface, and `InterfaceImplementationRegion` says so.
@@ -75,7 +83,7 @@ import org.jetbrains.kotlin.psi.psiUtil.parentsWithSelf
  *
  * Five switches, all on by default, each turn one part of the order off. The rule then ignores what the part is about:
  * no finding asks to move it, and no message names that order. The markers and the content of regions are always checked.
- * - `checkInitialization`: properties, `init` blocks and secondary constructors at the top. Off, they may stand anywhere and never move,
+ * - `checkInitialization`: properties, `init` blocks and secondary constructors at the top. Off, none of them is late, and they never move,
  *   so they stay where they are when a fix moves the region around them.
  * - `checkFunctionOrder`: sections 3 to 6. Off, functions and their regions have any order among themselves,
  *   but still stand between the properties and the types. A function of another visibility separates no overloads then.
@@ -174,7 +182,7 @@ private class ClassLayout(
     } else {
         "`${klass.name}`"
     }
-    private val regions: Regions = parseRegions(body)
+    private val regions: Regions = parseRegions(body, ::isNoSeparator)
     private val contracts = ClassContracts.of(klass)
     private val functions = body.declarations.filterIsInstance<KtNamedFunction>()
     private val names = MemberNames(body.declarations, regions, ::bandOf)
@@ -216,7 +224,7 @@ private class ClassLayout(
         val lateEntryPoint = entryPoint.takeIf { !isEntryPointFirst }
         val unplaced = functions - arrangement.members.flatMap { it.functions }.toSet() - setOfNotNull(lateEntryPoint)
         val interfaceOverrides = unplaced.filter { it != useCaseFunction && contracts.ownerOf(it) is OverrideOwner.Interface }
-        val ignored = body.declarations.filter { sectionOf(it)?.let(checks::ignores) == true }
+        val ignored = body.declarations.filter { it.isExtensionGetter() || sectionOf(it)?.let(checks::ignores) == true }
         val plan = MemberPlan(moves, regions, checks, separated, content, unplaced, interfaceOverrides, ignored, overloads, lateEntryPoint)
         initialization = Initialization(arrangement)
         fixes = MemberFixes(names, regions, moves, plan)
@@ -228,6 +236,7 @@ private class ClassLayout(
             LayoutProblem("region marker ${problem.identity}", problem.marker, klass, message)
         } +
             listOfNotNull(entryPoint?.takeIf { !isEntryPointFirst }?.let { lateEntryPoint(it) }) +
+            arrangement.late.map { lateState(it) } +
             moves.all.map { position(it) } +
             content.map { regionContent(it) } +
             separated.map { overload(it) }
@@ -254,6 +263,10 @@ private class ClassLayout(
         }
     }
 
+    /** An extension getter may stand anywhere, and a property between two functions moves up. */
+    private fun isNoSeparator(declaration: KtDeclaration): Boolean = declaration.isExtensionGetter() ||
+        (checks.initialization && sectionOf(declaration) == Section.INITIALIZATION)
+
     private fun bandOf(function: KtNamedFunction): FunctionBand? = when (contracts.ownerOf(function)) {
         null, OverrideOwner.Superclass -> contracts.bandOf(function)
         else -> FunctionBand.PUBLIC.takeIf { function == entryPoint && isEntryPointFirst }
@@ -276,9 +289,10 @@ private class ClassLayout(
         return (others + implementations + blocks).sortedBy { it.offset }
     }
 
-    /** Null for a function, whose section depends on its [FunctionBlock]. */
+    /** Null for a function, whose section depends on its [FunctionBlock], and for an extension getter, which has none. */
     private fun sectionOf(declaration: KtDeclaration): Section? = when (declaration) {
-        is KtProperty, is KtClassInitializer -> Section.INITIALIZATION
+        is KtProperty -> Section.INITIALIZATION.takeUnless { declaration.isExtensionGetter() }
+        is KtClassInitializer -> Section.INITIALIZATION
         is KtSecondaryConstructor -> Section.CONSTRUCTORS
         is KtEnumEntry -> Section.ENUM_ENTRIES
         is KtObjectDeclaration -> if (declaration.isCompanion()) Section.COMPANION else Section.NESTED_TYPES
@@ -295,14 +309,12 @@ private class ClassLayout(
     private fun position(move: Move): LayoutProblem {
         val member = move.member
         val fix = fixes.fixOf(move)
-        val subject = if (move.isInRegion) names.shown(member.first) else names.shown(member)
         val message = if (move.isSplitting && initialization.isSplitBy(member)) {
-            val order = if (RAISING in fix) "" else ", and keep the properties and `init` blocks in their order"
-            "${subject.capitalized()} splits the initialization of $name. $SPLIT_WHY Fix: $fix$order."
+            "${names.shown(member).capitalized()} splits the initialization of $name. $SPLIT_WHY " +
+                "Fix: $fix, and keep the properties and `init` blocks in their order."
         } else {
-            val described = if (move.isInRegion) "$subject, ${names.nounOf(member.first)}," else names.described(member)
             val side = if (move.isDown) "above" else "below"
-            "${described.capitalized()} stands $side ${neighborOf(move)} in $name. ${checks.whyOrder} Fix: $fix."
+            "${names.described(member).capitalized()} stands $side ${neighborOf(move)} in $name. ${checks.whyOrder} Fix: $fix."
         }
         return LayoutProblem(
             "position ${identityOf(member)}",
@@ -310,6 +322,25 @@ private class ClassLayout(
             member.main,
             message + fixes.hintAfter(move),
         )
+    }
+
+    /** A property or `init` block below a function is the one that is wrong, however many functions stand above it. */
+    private fun lateState(late: Member): LayoutProblem {
+        val above = arrangement.members.filter { it.section in Section.CONSTRUCTORS..Section.PRIVATE }
+            .flatMap { member -> member.stayingFunctions.ifEmpty { listOf(member.first) } }
+            .filter { it.startOffsetSkippingComments < late.offset }.maxBy { it.startOffsetSkippingComments }
+        val neighbor = names.shown(above) + if (above is KtNamedFunction) ", ${names.nounOf(above)}," else ""
+        val what = if (names.isFinalInitializer(late.first)) names.shown(late.first, isLast = true) else names.described(late)
+        val why = if (initialization.isSplitAt(late)) SPLIT_WHY else checks.whyOrder
+        val message = "${what.capitalized()} stands below $neighbor in $name. $why Fix: ${fixes.raise(late)}."
+        return LayoutProblem("position ${stateIdentityOf(late.first)}", late.first.nameElement(), late.first, message)
+    }
+
+    /** An `init` block has no name, so its number among those of the class tells it apart. No fix changes that number. */
+    private fun stateIdentityOf(declaration: KtDeclaration): String {
+        if (declaration is KtProperty) return declaration.callableName
+        val number = body.declarations.filterIsInstance<KtClassInitializer>().indexOf(declaration) + 1
+        return declaration.label + if (number > 1) " #$number" else ""
     }
 
     /** A region has its first function too, because another region can have the same name, now or later. */
@@ -359,6 +390,8 @@ private class ClassLayout(
     private fun KtDeclaration.nameElement(): PsiElement = when (this) {
         is KtSecondaryConstructor -> getConstructorKeyword()
         is KtObjectDeclaration -> nameIdentifier ?: getObjectKeyword()
+        // Its first child can be the comment above it.
+        is KtClassInitializer -> initKeyword
         is KtNamedDeclaration -> nameIdentifier
         else -> null
     } ?: this
@@ -366,7 +399,6 @@ private class ClassLayout(
     private fun String.capitalized() = replaceFirstChar { it.uppercase() }
 
     private companion object {
-        const val RAISING = "which keeps the order of the initialization"
         const val SPLIT_WHY = "Why: properties and `init` blocks run from top to bottom, so a reader must see them together."
     }
 }

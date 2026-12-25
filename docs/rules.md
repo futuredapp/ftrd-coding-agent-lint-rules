@@ -64,7 +64,31 @@ private fun compact(code: String) = code.replace("-", "")
 - Overloads with the same receiver type and name stand together, also across the boundary of a region.
   Private overloads in a public region may each stay next to their operation.
   Overloads of another visibility each belong to the section of their visibility, so the rule compares those only when they follow each other.
-- Properties and `init` blocks run from top to bottom, so a function between them moves, not the property.
+- A property or `init` block below a function or a secondary constructor is one finding, at that property, however many functions stand above it.
+  The fix moves it up together with the late ones above it, so the order in which the class initializes never changes:
+
+  ```kotlin
+  class Feed {
+      private val items = mutableListOf<String>()
+      fun load() = Unit
+      fun refresh() = Unit
+      val title = "Feed" // The only finding: move `title` up to the other properties.
+  }
+  ```
+
+- An extension property that only computes stores nothing and works like a function, so it may stand anywhere, also in a region.
+  One with a delegate, and a computed property without a receiver, still belong at the top:
+
+  ```kotlin
+  class Editor {
+      private val state: State = State.Idle
+      fun canClose() = !state.isActive
+
+      private val State.isActive: Boolean // No finding.
+          get() = this is State.Saving
+  }
+  ```
+
 - A class whose only interface is a use case contract needs no region. Its `execute`, or `build` in Arkitekt, is the first function.
   The contracts are in `futured` › `useCaseContracts`, see [detekt overrides](../README.md#detekt).
 - An override of a superclass function counts by its visibility. `InterfaceImplementationRegion` checks an override of an interface function outside a region of that interface.

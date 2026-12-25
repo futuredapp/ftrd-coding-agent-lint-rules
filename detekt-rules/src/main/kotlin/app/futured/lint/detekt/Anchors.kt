@@ -17,7 +17,6 @@ import org.jetbrains.kotlin.psi.psiUtil.startOffsetSkippingComments
 internal class Anchors(
     private val moves: ClassMoves,
     private val regions: Regions,
-    private val raised: RaisedInitialization,
     private val staying: List<Member>,
     private val displaced: List<Member>,
     private val movingRegions: List<Region>,
@@ -27,10 +26,10 @@ internal class Anchors(
     private val overloads: Overloads,
 ) {
     private val arrangement = moves.arrangement
+    private val hasLate = arrangement.late.isNotEmpty()
 
     fun anchorFor(traveller: Traveller): Anchor {
         val section = traveller.section
-        belowRaised(traveller)?.let { return pastUnplaced(pastOverloads(it, traveller), traveller) }
         val steady = staying.filter { isSteady(it, traveller) }
         val above = steady.lastOrNull { it.section < section || (!traveller.isDown && it.section == section) }
         val below = steady.firstOrNull { it.section > section || (traveller.isDown && it.section == section) }
@@ -42,7 +41,7 @@ internal class Anchors(
 
     fun anchorAt(target: Any, isAbove: Boolean, closeness: Int = 0): Anchor {
         val inside = staying.indices.filter { staying[it] == target || (target is Region && staying[it].first in target) }
-            .let { all -> if (raised.isNeeded && target is Region) all.filter { staying[it].section > Section.CONSTRUCTORS } else all }
+            .let { all -> if (hasLate && target is Region) all.filter { staying[it].section > Section.INITIALIZATION } else all }
         val gap = if (isAbove) inside.minOrNull() else inside.maxOrNull()?.plus(1)
         val shown = if (target is Member) (if (isAbove) target.first else target.declarations.last()) else target
         return Anchor(shown, isAbove, gap ?: staying.size, closeness)
@@ -58,23 +57,19 @@ internal class Anchors(
     }
 
     fun leavingFrom(region: Region, isAbove: Boolean, traveller: Traveller): List<Member> {
-        val leaving = staying.filter { it.region == null && it.first in region && it.first != traveller.first }
+        val leaving = staying.filter { it.region == null && it.first in region && it.first != traveller.first && it !in arrangement.late }
             .filter { if (isAbove) it.section < traveller.section else it.section > traveller.section }
-        // The late properties can be in the region by then, below the others.
-        val late = if (raised.isNeeded && leaving.any { it.section <= Section.INITIALIZATION }) {
-            staying.filter { it.section == Section.INITIALIZATION && it.first in raised.all() }
-        } else {
-            emptyList()
-        }
-        return (leaving + late).distinct()
+        // The late properties leave with their own fixes. Only next to an early one they can be in the region by then.
+        val late = if (leaving.any { it.section <= Section.INITIALIZATION }) arrangement.late else emptyList()
+        return staying.filter { it in leaving || it in late }
     }
 
     /** What stands on the wrong side of [traveller] next to its anchor until another fix moves it, or the region around it. */
     fun beyondAnchor(anchor: Anchor, traveller: Traveller): List<Any> {
         val offset = anchor.target?.let { offsetOf(it) }
         if (offset == null || anchor.closeness != 0) return emptyList()
-        // The properties that move up are part of the same fix, so they are not in the way.
-        val unsteady = staying.filter { !isSteady(it, traveller) && (!raised.isNeeded || it.section > Section.CONSTRUCTORS) }
+        // Nothing is out of place because of a late property, so those are not in the way.
+        val unsteady = staying.filter { !isSteady(it, traveller) && (!hasLate || it.section > Section.INITIALIZATION) }
         return (displaced + unsteady).filter { traveller.first !in it.declarations }.filter { member ->
             if (anchor.isAbove) {
                 member.section > traveller.section && member.offset < offset
@@ -100,41 +95,13 @@ internal class Anchors(
             ?.let { pastOverloads(anchorAt(it.region ?: it, isAbove = false), traveller) } ?: anchor
     }
 
-    /**
-     * The place below the last property, when another fix moves that one up. It has to be right before that and after it.
-     * So it is next to the region of the property, or else next to something further below.
-     */
-    private fun belowRaised(traveller: Traveller): Anchor? {
-        if (!raised.isNeeded || !traveller.isDown || raised.isRaising(traveller.first)) return null
-        val (state, others) = staying.partition { it.section <= Section.CONSTRUCTORS }
-        val last = state.filter { it.section < traveller.section }.maxByOrNull { it.offset } ?: return null
-        if (others.any { it.section < traveller.section && it.offset > last.offset && isSteady(it, traveller) }) return null
-
-        return stayingRegionOf(last, others, traveller)?.let { anchorAt(it, isAbove = false) } ?: nextAfter(last, others, traveller)
-    }
-
-    /** The region of [last], the last property, when there is more in it that stays. */
-    private fun stayingRegionOf(last: Member, others: List<Member>, traveller: Traveller): Region? =
-        regions.pathTo(last.first).firstOrNull()?.takeIf { region ->
-            region !in movingRegions && others.any { it.first in region } && moves.sectionOf(region, last) <= traveller.section
-        }
-
-    private fun nextAfter(last: Member, others: List<Member>, traveller: Traveller): Anchor {
-        val next = others.filter { it.offset > last.offset && it.section >= traveller.section }
-            .find { !raised.isRaising(it) && isSteady(it, traveller) }
-        return next?.let { anchorNextTo(it, traveller) }?.takeIf { it.isAbove }
-            ?: unplaced.find { it.startOffsetSkippingComments > last.offset }?.takeIf { traveller.section < Section.INTERFACES }
-                ?.let { Anchor(edgeOf(it), isAbove = true, staying.size) }
-            ?: Anchor(null, isAbove = false, staying.size)
-    }
-
     /** Whether [member] is still at its place after all fixes, and in the same region. */
     private fun isSteady(member: Member, traveller: Traveller): Boolean {
-        val isRaised = raised.isNeeded && member.section <= Section.CONSTRUCTORS
+        val isRaised = hasLate && member.section <= Section.INITIALIZATION
         // A region stays although its properties move up, when there is more in it.
         val region = regions.pathTo(member.first).firstOrNull()?.takeIf { it.holdsNot(traveller) }
         val hasMore = region != null && moves.sectionOf(region, member) <= traveller.section &&
-            staying.any { it.section > Section.CONSTRUCTORS && it.first in region }
+            staying.any { it.section > Section.INITIALIZATION && it.first in region }
         return movingRegions.none { member.first in it } && (!isRaised || hasMore)
     }
 
@@ -143,10 +110,12 @@ internal class Anchors(
         val isAbove = (region?.let { moves.sectionOf(it, member) } ?: member.section).let { section ->
             section > traveller.section || (region == null && section == traveller.section && traveller.isDown)
         }
-        // The properties of a region without functions stay in it, so everything else goes below that region.
-        val isState = region != null && staying.any { it.section <= Section.INITIALIZATION && it.first in region } &&
-            arrangement.members.none { other -> other.functions.any { it in region } }
-        return anchorAt(region ?: member, isAbove && !(isState && traveller.section > Section.INITIALIZATION))
+        // The properties and constructors of a region without functions stay in it, so what comes after them goes below that region.
+        val hasFunctions = region == null || arrangement.members.any { other -> other.functions.any { it in region } }
+        val holdsEarlier = !hasFunctions &&
+            staying.filter { it.first in region && it !in arrangement.late }
+                .any { it.section <= Section.CONSTRUCTORS && it.section < traveller.section }
+        return anchorAt(region ?: member, isAbove && !holdsEarlier)
     }
 
     /** One that leaves its region has a place outside it. */
@@ -181,12 +150,8 @@ internal class Anchors(
         // The regions that these overrides get go above an internal function that stays, so they are not in the way of the private ones.
         val isFarBelow = traveller.section <= Section.PRIVATE && previous != null && previous.section > Section.INTERFACES
         val isLast = next == null && !hasIgnored(last, isAbove = false)
-        // A property that moves up can stand below these overrides. Then only the end of the class is right before that and after it.
-        val isBeforeRaised = raised.isNeeded && staying.any { it.offset > last.startOffsetSkippingComments }
         return when {
             isFarBelow -> anchor
-
-            next == null && isBeforeRaised -> Anchor(null, isAbove = false, anchor.gap, isLower = true)
 
             else -> next?.let { steadyNextTo(it, traveller) }?.takeIf { it.isAbove }?.copy(isLower = true)
                 ?: Anchor(edgeOf(last), isAbove = false, anchor.gap, isLower = true, isAtEnd = isLast)

@@ -11,20 +11,18 @@ import org.jetbrains.kotlin.psi.psiUtil.containingClassOrObject
 internal class Initialization(
     private val arrangement: Arrangement,
 ) {
-    /** Whether [member] stands between two parts of the state that run from top to bottom. */
+    /** Whether the nested type [member] stands between two parts of the state that run from top to bottom. */
     fun isSplitBy(member: Member): Boolean {
-        val (late, early) = arrangement.inPlace.map { it.first }.filter { it.isState() }
-            .partition { member.isBefore(checkNotNull(arrangement.members.find { other -> other.first == it })) }
-        return late.any { it.initializes() } && early.any { it.initializes() }
+        val (above, below) = arrangement.early.partition { it.isBefore(member) }
+        return above.any { it.first.initializes() } && below.any { it.first.initializes() }
     }
+
+    /** Whether [late] runs after a part of the state that a function separates from it. */
+    fun isSplitAt(late: Member): Boolean =
+        late.first.initializes() && arrangement.early.any { it.first.initializes() }
 
     /** Whether any of [declarations] runs something, so that their order matters. */
     fun isIn(declarations: List<KtDeclaration>): Boolean = declarations.any { it.initializes() }
-
-    fun below(member: Member): List<Member> =
-        arrangement.inPlace.filter { it.section == Section.INITIALIZATION && member.isBefore(it) }
-
-    private fun KtDeclaration.isState() = this is KtProperty || this is KtClassInitializer
 
     /** A property without a value of its own, such as a computed or abstract one, runs nothing when the class is created. */
     private fun KtDeclaration.initializes(): Boolean = when (this) {
@@ -39,3 +37,10 @@ internal class Initialization(
         val WITHOUT_VALUE = listOf(KtTokens.ABSTRACT_KEYWORD, KtTokens.LATEINIT_KEYWORD, KtTokens.EXTERNAL_KEYWORD)
     }
 }
+
+/**
+ * Whether this is an extension property that only computes, such as `val State.isActive get() = this is State.Saving`.
+ * It holds no state and works like a function, so it may stand next to the one that uses it. The syntax alone tells.
+ */
+internal fun KtDeclaration.isExtensionGetter(): Boolean =
+    this is KtProperty && receiverTypeReference != null && getter != null && !hasInitializer() && !hasDelegate()

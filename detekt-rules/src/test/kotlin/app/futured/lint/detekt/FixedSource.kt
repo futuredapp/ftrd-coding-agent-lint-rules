@@ -33,8 +33,8 @@ internal class FixedSource(
     /** A new name for a region that gets one after what its functions do. No two are equal, as a reader would choose them. */
     fun nextFeatureName() = "Feature${++featureNames}"
 
-    /** The class as it was before any fix. */
-    fun copy() = FixedSource(code, kind, supertypes)
+    /** The class as it was before any fix, with only the lines to [keep]. */
+    fun copy(keep: (String) -> Boolean = { true }) = FixedSource(code.filter(keep), kind, supertypes)
 
     /** Before the fixes of the next report. */
     fun startReport() {
