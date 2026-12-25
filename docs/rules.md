@@ -31,6 +31,7 @@ Konsist has no rules of its own; every Konsist rule here is a Futured one.
 | [`ClassMemberOrder`](../detekt-rules/src/main/kotlin/app/futured/lint/detekt/ClassMemberOrder.kt) | The members of a class, interface or named object have one order, see [below](#classmemberorder) |
 | [`FileDeclarationOrder`](../detekt-rules/src/main/kotlin/app/futured/lint/detekt/FileDeclarationOrder.kt) | The declarations of a file have one order, and a file with several types is named after its main one, see [below](#filedeclarationorder) |
 | [`InterfaceImplementationRegion`](../detekt-rules/src/main/kotlin/app/futured/lint/detekt/InterfaceImplementationRegion.kt) | The functions that a class implements stand in one named region for each interface, see [below](#interfaceimplementationregion) |
+| [`ScreenNamePairing`](../detekt-rules/src/main/kotlin/app/futured/lint/detekt/ScreenNamePairing.kt) | The shared component and the Android entry composable carry the feature prefix of their contract: `CheckoutScreen`, `CheckoutComponent`, `CheckoutScreenUi`. It follows the types, so it needs type resolution and skips code only iOS compiles. Only a composable that ends with `ScreenUi` counts as an entry point: `Header(screen: CheckoutScreen)` and `CheckoutView(screen: CheckoutScreen)` can be children and are never reported. A missing component or platform screen never fails, and components that share a contract have free names. It doesn't check Swift: the names of SwiftUI views and their models are up to the review. See [detekt overrides](../README.md#detekt) for other suffixes and aliases, and [its switches](#switches-of-screennamepairing) |
 | `ForbiddenComment`, set in the team config | Every TODO and FIXME names its Jira ticket |
 
 #### `ClassMemberOrder`
@@ -329,6 +330,18 @@ What the rule can't check:
 - Test source sets, generated code, scripts and the `_template` scaffolds are not checked.
   A module that holds only test helpers is checked.
   To skip it, see the note on `excludes` in [`ClassMemberOrder`](#classmemberorder), and write the same `excludes` for this rule too.
+
+#### Switches of `ScreenNamePairing`
+
+Each switch is `true` by default, and `false` in `config/lint-overrides.yml` turns its check off:
+
+| Switch under `futured: ScreenNamePairing:` | Checks |
+| --- | --- |
+| `checkComponents` | The component has the name of its contract: `CheckoutScreen` and `CheckoutComponent` |
+| `checkEntryPoints` | The Android entry composable has the name of its contract: `CheckoutScreen` and `CheckoutScreenUi` |
+
+A declaration whose check is off keeps its name.
+The other check counts that name as taken, so it is silent when its fix would need the same name in the same package or class.
 
 ### Konsist
 

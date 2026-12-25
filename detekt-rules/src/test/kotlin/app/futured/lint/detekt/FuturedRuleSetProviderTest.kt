@@ -27,6 +27,7 @@ class FuturedRuleSetProviderTest {
                 "SuppressWithReason",
                 "ReturnCount",
                 "DecisionComplexMethod",
+                "ScreenNamePairing",
                 "ClassMemberOrder",
                 "InterfaceImplementationRegion",
                 "FileDeclarationOrder",

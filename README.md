@@ -457,6 +457,21 @@ futured:
     nameSuffixes: ['UseCase', 'Case']
 ```
 
+`ScreenNamePairing` compares the component and the Android entry composable of a screen with the contract they use, such as `CheckoutScreen`.
+A composable counts as an entry point only when its name ends with one of `entryPointSuffixes`, so `CheckoutView` is never reported by default.
+A project with another naming scheme sets its suffixes.
+A name that differs on purpose is an alias of one contract, written with the contract's fully qualified name:
+
+```yaml
+futured:
+  ScreenNamePairing:
+    # reason: the project names entry composables *View
+    entryPointSuffixes: ['View']
+    aliases:
+      # reason: the member variant of the checkout is still in development, KMP-123
+      - 'com.example.checkout.CheckoutScreen=GuestCheckoutComponent'
+```
+
 `ReturnCount` is the Futured copy of detekt's rule, so its settings go under `futured`, not `style`.
 It allows early returns in more places than detekt, and counts returns that detekt misses, such as those in a `when` that sets the first `val`.
 A setting left under `style` that differs from the team value fails detekt with the place to move it to.

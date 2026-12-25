@@ -40,6 +40,24 @@ futured:
     # It replaces detekt's complexity>CyclomaticComplexMethod, so each @Suppress written for that rule works on this one too.
     aliases: ['CyclomaticComplexMethod', 'complexity:CyclomaticComplexMethod', 'complexity.CyclomaticComplexMethod']
     allowedComplexity: 14
+  ScreenNamePairing:
+    active: true
+    # The component has the name of its contract: CheckoutScreen and CheckoutComponent.
+    checkComponents: true
+    # The Android entry composable has the name of its contract: CheckoutScreen and CheckoutScreenUi.
+    checkEntryPoints: true
+    contractSuffixes:
+      - 'Screen'
+    componentSuffixes:
+      - 'Component'
+    entryPointSuffixes:
+      - 'ScreenUi'
+    testDoubleWords: ['Preview', 'Previews', 'Mock', 'Mocks', 'Fake', 'Fakes', 'Stub', 'Stubs']
+    # Names that differ on purpose, such as 'com.example.CheckoutScreen=GuestCheckoutComponent'.
+    aliases: []
+    # Test source sets by their folder under src, so a package named `test` and a flavor such as `testflight` are checked.
+    # And generated code and the copy-paste screen scaffold of the KMP template.
+    excludes: ['**/src/{test,tests,*Test,*Tests}/**', '**/src/{test,*Test}[A-Z]*/**', '**/build/generated/**', '**/_template/**', '**/_Template*']
   ClassMemberOrder:
     active: true
     # Each switch turns one part of the order off. The rule then ignores that part and moves nothing because of it.
